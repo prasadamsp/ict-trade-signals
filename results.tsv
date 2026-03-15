@@ -29,3 +29,5 @@ d71d3d1	BTC	-0.758226	25.5646	38.0435	184	0.8979	-16.6542	ok	baseline
 6dc368e	BTC	-0.731178	27.5939	35.8974	78	0.9098	-12.7388	ok	Looking at the results, every single strategy has negative Sharpe. The core issue is win rate ~27-39% — FVG and liquidit
 a277f2b	QQQ	0.618428	9.0480	38.4615	26	1.4707	6.3161	ok	1. **What worked**: QQQ got Sharpe 0.73, win rate 43%, positive return 15.6% — first positive result! BTC still losing b
 a277f2b	BTC	-1.625529	14.0290	26.1905	42	0.4486	-13.2183	ok	1. **What worked**: QQQ got Sharpe 0.73, win rate 43%, positive return 15.6% — first positive result! BTC still losing b
+7363b6d	QQQ	0.396186	9.8368	35.5556	45	1.2355	6.0905	ok	1. **What worked**: QQQ got Sharpe 0.73 with 43% win rate (commit 6dc368e) — best result so far. BTC consistently loses 
+7363b6d	BTC	-0.712842	22.4969	28.5714	98	0.8663	-12.9839	ok	1. **What worked**: QQQ got Sharpe 0.73 with 43% win rate (commit 6dc368e) — best result so far. BTC consistently loses 
