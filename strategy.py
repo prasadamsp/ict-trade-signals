@@ -4,7 +4,7 @@ strategy.py — AGENT EDITS THIS FILE.
 Order Block specialist strategy — structural OB with swing point filter.
 QQQ: NY open session, EMA200 trend filter, RR=2.5
 OB must be at/near a previous swing high/low for structural significance.
-BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
+BTC: Asian session only, EMA200 trend, strict OB filter, RR=1.5
 """
 
 from __future__ import annotations
@@ -39,6 +39,12 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
             ((t >= 20.0) | (t < 1.0)) |
             ((t >= 15.0) & (t < 16.0))
         )
+    elif session == "london_extended":
+        # London open extended: 1AM - 6AM ET
+        mask = (t >= 1.0) & (t < 6.0)
+    elif session == "ny_extended":
+        # NY extended: 8AM - 12PM ET
+        mask = (t >= 8.0) & (t < 12.0)
     else:
         mask = np.ones(len(df_index), dtype=bool)
 
@@ -274,7 +280,9 @@ class ICTStrategy(Strategy):
     Order Block strategy with structural swing confluence filter.
 
     QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
-    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
+    BTC: Asian session only, EMA200 trend, strict OB (impulse=3.0 ATR), RR=1.5
+         Rationale: Asian session is accumulation phase for BTC; strict filter
+         ensures only high-quality OBs; lower RR improves win rate.
     """
 
     # ── Base Parameters (QQQ-tuned) ────────────────────────────────
@@ -303,13 +311,19 @@ class ICTStrategy(Strategy):
     use_rsi_filter        = 1
 
     # ── BTC override parameters ────────────────────────────────────
-    btc_trend_period      = 50
-    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
-    btc_session           = "london_ny"
-    btc_min_impulse       = 1.5
-    btc_ob_validity       = 40     # extended from 30
-    btc_atr_sl_mult       = 0.4    # slightly tighter SL
-    btc_swing_proximity   = 3.0
+    # Using Asian session (20:00-01:00 UTC) — accumulation phase
+    # Strict OB filter with higher impulse requirement
+    # EMA200 trend filter (same as QQQ for consistency)
+    # Lower RR=1.5 to improve win rate
+    btc_trend_period      = 200    # switched from 50 to 200 for cleaner trend
+    btc_rr_ratio          = 1.5    # lower RR to improve win rate
+    btc_session           = "asian"  # Asian session only
+    btc_min_impulse       = 3.0    # strict: require large impulse move
+    btc_ob_validity       = 25     # fresh OBs only (25 bars)
+    btc_atr_sl_mult       = 0.5    # standard SL
+    btc_swing_proximity   = 2.0    # tighter swing confluence
+    btc_impulse_bars      = 10     # look for impulse over 10 bars
+    btc_min_ob_body       = 0.4    # larger OB body required
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -323,12 +337,16 @@ class ICTStrategy(Strategy):
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
             swing_prox = self.btc_swing_proximity
+            impulse_b = self.btc_impulse_bars
+            min_body = self.btc_min_ob_body
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
             swing_prox = self.swing_proximity_atr
+            impulse_b = self.impulse_bars
+            min_body = self.min_ob_body_atr
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -358,10 +376,10 @@ class ICTStrategy(Strategy):
             _atr,
             _swing_high,
             _swing_low,
-            impulse_bars=self.impulse_bars,
+            impulse_bars=impulse_b,
             min_impulse_atr=impulse_atr,
             ob_validity_bars=ob_validity,
-            min_ob_body_atr=self.min_ob_body_atr,
+            min_ob_body_atr=min_body,
             use_ce_entry=bool(self.use_ce_entry),
             swing_proximity_atr=swing_prox,
             require_swing_confluence=bool(self.require_swing),
