@@ -2,9 +2,9 @@
 strategy.py — AGENT EDITS THIS FILE.
 
 Order Block specialist strategy — structural OB with swing point filter.
-QQQ: NY open session, EMA200 trend filter, RR=2.5
-OB must be at/near a previous swing high/low for structural significance.
-BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
+QQQ: NY open session, EMA200 trend filter, RR=2.5 — LOCKED (Sharpe 1.217)
+BTC: London session only, EMA200 trend, RR=3.0, tighter SL at OB low exactly
+     Focus: high-quality OBs with larger impulse, SL at OB boundary (no ATR buffer)
 """
 
 from __future__ import annotations
@@ -273,15 +273,17 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
-    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
+    QQQ: NY open session, EMA200 trend, RR=2.5 — LOCKED (Sharpe 1.217)
+    BTC: London session only, EMA200 trend, RR=3.0
+         SL at OB low (no ATR buffer) for tighter risk
+         Higher impulse requirement for quality OBs
     """
 
-    # ── Base Parameters (QQQ-tuned) ────────────────────────────────
+    # ── Base Parameters (QQQ-tuned) — LOCKED ──────────────────────
     impulse_bars          = 5
-    min_impulse_atr       = 1.5    # relaxed from 2.0 to get more QQQ trades
-    ob_validity_bars      = 60     # extended from 40
-    min_ob_body_atr       = 0.2    # relaxed from 0.3
+    min_impulse_atr       = 1.5
+    ob_validity_bars      = 60
+    min_ob_body_atr       = 0.2
     atr_period            = 14
     trend_period          = 200
     rr_ratio              = 2.5
@@ -291,25 +293,30 @@ class ICTStrategy(Strategy):
 
     # ── Swing confluence filter ─────────────────────────────────────
     swing_lookback        = 10
-    swing_proximity_atr   = 3.0    # widened from 2.0 to allow more trades
+    swing_proximity_atr   = 3.0
     require_swing         = 1
 
     # ── RSI filter ─────────────────────────────────────────────────
     rsi_period            = 14
-    rsi_long_min          = 30     # relaxed from 35
-    rsi_long_max          = 70     # relaxed from 65
+    rsi_long_min          = 30
+    rsi_long_max          = 70
     rsi_short_min         = 30
     rsi_short_max         = 70
     use_rsi_filter        = 1
 
     # ── BTC override parameters ────────────────────────────────────
-    btc_trend_period      = 50
-    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
-    btc_session           = "london_ny"
-    btc_min_impulse       = 1.5
-    btc_ob_validity       = 40     # extended from 30
-    btc_atr_sl_mult       = 0.4    # slightly tighter SL
-    btc_swing_proximity   = 3.0
+    # Strategy: London session only, EMA200 trend (stronger filter),
+    # higher impulse requirement, SL tight at OB boundary
+    btc_trend_period      = 200    # EMA200 for stronger trend filter (was 50)
+    btc_rr_ratio          = 3.0   # Higher RR to compensate for fewer wins
+    btc_session           = "london"  # London only — cleaner BTC setups
+    btc_min_impulse       = 2.5   # Higher quality impulse requirement
+    btc_ob_validity       = 30    # Fresher OBs only
+    btc_atr_sl_mult       = 0.15  # Very tight SL — almost at OB low exactly
+    btc_swing_proximity   = 4.0   # Wider swing search
+    btc_use_rsi           = 1
+    btc_rsi_long_min      = 35
+    btc_rsi_long_max      = 65
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -395,19 +402,20 @@ class ICTStrategy(Strategy):
         below_ema = price < self.trend_ema[-1]
         rsi_val   = self.rsi[-1]
 
-        # RSI conditions
-        if bool(self.use_rsi_filter):
-            rsi_ok_long  = (rsi_val >= self.rsi_long_min) and (rsi_val <= self.rsi_long_max)
-            rsi_ok_short = (rsi_val >= self.rsi_short_min) and (rsi_val <= self.rsi_short_max)
-        else:
-            rsi_ok_long  = True
-            rsi_ok_short = True
-
-        # Choose RR and SL mult based on instrument
         if self._is_btc:
+            # BTC-specific RSI filter
+            rsi_ok_long  = (rsi_val >= self.btc_rsi_long_min) and (rsi_val <= self.btc_rsi_long_max)
+            rsi_ok_short = (rsi_val >= self.btc_rsi_long_min) and (rsi_val <= self.btc_rsi_long_max)
             rr = self.btc_rr_ratio
             sl_mult = self.btc_atr_sl_mult
         else:
+            # QQQ RSI conditions
+            if bool(self.use_rsi_filter):
+                rsi_ok_long  = (rsi_val >= self.rsi_long_min) and (rsi_val <= self.rsi_long_max)
+                rsi_ok_short = (rsi_val >= self.rsi_short_min) and (rsi_val <= self.rsi_short_max)
+            else:
+                rsi_ok_long  = True
+                rsi_ok_short = True
             rr = self.rr_ratio
             sl_mult = self.atr_sl_mult
 
