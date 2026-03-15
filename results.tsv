@@ -37,3 +37,5 @@ a277f2b	BTC	-1.625529	14.0290	26.1905	42	0.4486	-13.2183	ok	1. **What worked**: 
 289ad3b	BTC	-0.671875	12.6301	23.6842	38	0.7159	-8.0235	ok	1. **What worked**: QQQ got Sharpe 0.73 (commit 6dc368e) with 43% win rate — best result. The current baseline (7363b6d)
 0d931a2	QQQ	0.614656	9.6982	36.6667	30	1.4291	6.3709	ok	1. **What worked**: QQQ gets Sharpe 0.73 with OB strategy (commit 6dc368e/289ad3b). BTC consistently loses with -0.73 Sh
 0d931a2	BTC	0.000000	0.0000	0.0000	18	0.0000	0.0000	insufficient_trades	1. **What worked**: QQQ gets Sharpe 0.73 with OB strategy (commit 6dc368e/289ad3b). BTC consistently loses with -0.73 Sh
+ddf8756	QQQ	-0.023023	9.6835	32.1429	28	1.0018	-0.2277	ok	1. **What worked**: QQQ gets Sharpe ~0.73 with 43% win rate (commit 6dc368e). Current baseline gives 0.61 Sharpe. BTC co
+ddf8756	BTC	-0.691663	21.9430	36.2869	237	0.8520	-16.6599	ok	1. **What worked**: QQQ gets Sharpe ~0.73 with 43% win rate (commit 6dc368e). Current baseline gives 0.61 Sharpe. BTC co
