@@ -4,7 +4,7 @@ strategy.py — AGENT EDITS THIS FILE.
 Order Block specialist strategy — structural OB with swing point filter.
 QQQ: NY open session, EMA200 trend filter, RR=2.5
 OB must be at/near a previous swing high/low for structural significance.
-BTC: All sessions, EMA200 trend, RR=2.0, no swing requirement (more trades)
+BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
 """
 
 from __future__ import annotations
@@ -39,8 +39,6 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
             ((t >= 20.0) | (t < 1.0)) |
             ((t >= 15.0) & (t < 16.0))
         )
-    elif session == "full_day":
-        mask = np.ones(len(df_index), dtype=bool)
     else:
         mask = np.ones(len(df_index), dtype=bool)
 
@@ -275,15 +273,15 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend, RR=2.5, swing filter ON
-    BTC: All sessions, EMA200 trend, RR=2.0, NO swing requirement (maximize trades)
+    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
+    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
     """
 
-    # ── Base Parameters (QQQ-tuned, proven Sharpe 1.217) ───────────
+    # ── Base Parameters (QQQ-tuned) ────────────────────────────────
     impulse_bars          = 5
-    min_impulse_atr       = 1.5
-    ob_validity_bars      = 60
-    min_ob_body_atr       = 0.2
+    min_impulse_atr       = 1.5    # relaxed from 2.0 to get more QQQ trades
+    ob_validity_bars      = 60     # extended from 40
+    min_ob_body_atr       = 0.2    # relaxed from 0.3
     atr_period            = 14
     trend_period          = 200
     rr_ratio              = 2.5
@@ -291,34 +289,28 @@ class ICTStrategy(Strategy):
     session               = "ny_open"
     use_ce_entry          = 1
 
-    # ── Swing confluence filter (QQQ) ───────────────────────────────
+    # ── Swing confluence filter ─────────────────────────────────────
     swing_lookback        = 10
-    swing_proximity_atr   = 3.0
+    swing_proximity_atr   = 3.0    # widened from 2.0 to allow more trades
     require_swing         = 1
 
-    # ── RSI filter ──────────────────────────────────────────────────
+    # ── RSI filter ─────────────────────────────────────────────────
     rsi_period            = 14
-    rsi_long_min          = 30
-    rsi_long_max          = 70
+    rsi_long_min          = 30     # relaxed from 35
+    rsi_long_max          = 70     # relaxed from 65
     rsi_short_min         = 30
     rsi_short_max         = 70
     use_rsi_filter        = 1
 
-    # ── BTC override parameters ─────────────────────────────────────
-    # Goal: get 30-150 trades, positive Sharpe
-    # e6f1fef got BTC Sharpe 0.255 with 53.5% win rate, 43 trades
-    # Key: no swing requirement, all sessions, EMA200, moderate RR
-    btc_trend_period      = 200   # EMA200 for broader trend
-    btc_rr_ratio          = 2.0   # moderate RR
-    btc_session           = "all_sessions"  # expanded from london_ny
-    btc_min_impulse       = 1.2   # lower threshold to detect more OBs
-    btc_ob_validity       = 80    # longer validity window
-    btc_atr_sl_mult       = 0.5
+    # ── BTC override parameters ────────────────────────────────────
+    btc_trend_period      = 50
+    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
+    btc_session           = "london_ny"
+    btc_min_impulse       = 1.5
+    btc_ob_validity       = 40     # extended from 30
+    btc_atr_sl_mult       = 0.4    # slightly tighter SL
     btc_swing_proximity   = 3.0
-    btc_require_swing     = 0     # NO swing requirement for BTC
-    btc_min_ob_body_atr   = 0.15  # lower body requirement
-    btc_impulse_bars      = 5
-    # ────────────────────────────────────────────────────────────────
+    # ───────────────────────────────────────────────────────────────
 
     def init(self):
         idx = self.data.df.index
@@ -331,18 +323,12 @@ class ICTStrategy(Strategy):
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
             swing_prox = self.btc_swing_proximity
-            req_swing = bool(self.btc_require_swing)
-            min_body = self.btc_min_ob_body_atr
-            imp_bars = self.btc_impulse_bars
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
             swing_prox = self.swing_proximity_atr
-            req_swing = bool(self.require_swing)
-            min_body = self.min_ob_body_atr
-            imp_bars = self.impulse_bars
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -372,13 +358,13 @@ class ICTStrategy(Strategy):
             _atr,
             _swing_high,
             _swing_low,
-            impulse_bars=imp_bars,
+            impulse_bars=self.impulse_bars,
             min_impulse_atr=impulse_atr,
             ob_validity_bars=ob_validity,
-            min_ob_body_atr=min_body,
+            min_ob_body_atr=self.min_ob_body_atr,
             use_ce_entry=bool(self.use_ce_entry),
             swing_proximity_atr=swing_prox,
-            require_swing_confluence=req_swing,
+            require_swing_confluence=bool(self.require_swing),
         )
 
         self.bull_ob_active = self.I(lambda x: x, bull_active,
