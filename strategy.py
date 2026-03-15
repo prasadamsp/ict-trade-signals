@@ -1,14 +1,12 @@
 """
 strategy.py — AGENT EDITS THIS FILE.
 
-Order Block specialist strategy:
+Order Block specialist strategy with instrument-aware parameters:
+- QQQ: NY open session, EMA200 trend filter, RR=2.5
+- BTC: London+NY session, EMA50 trend filter, RR=1.5 (higher win rate)
 - Detect last bearish candle before strong N-bar bullish move (bullish OB)
 - Detect last bullish candle before strong N-bar bearish move (bearish OB)
 - Enter at OB 50% level (Consequent Encroachment) for higher precision
-- Strong momentum filter: impulse >= min_impulse_atr * ATR
-- Trend filter: EMA200
-- Minimum OB body size filter
-- Instrument-aware session handling
 """
 
 from __future__ import annotations
@@ -74,14 +72,6 @@ def detect_order_blocks(
     min_ob_body_atr: float = 0.3,
     use_ce_entry: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Detect Order Blocks.
-    
-    Bullish OB: Last bearish candle before a strong bullish impulse.
-    Bearish OB: Last bullish candle before a strong bearish impulse.
-    
-    With CE entry: mark zone as active when price reaches OB 50% level.
-    """
     n = len(close)
     o = pd.Series(open_)
     h = pd.Series(high)
@@ -97,45 +87,43 @@ def detect_order_blocks(
     bear_ob_low = np.zeros(n)
     bear_ob_active = np.zeros(n, dtype=bool)
 
-    # Track most recent valid OB
     last_bull_ob_high = np.nan
     last_bull_ob_low = np.nan
-    last_bull_ob_ce = np.nan   # 50% level
+    last_bull_ob_ce = np.nan
     last_bull_ob_age = 9999
 
     last_bear_ob_high = np.nan
     last_bear_ob_low = np.nan
-    last_bear_ob_ce = np.nan   # 50% level
+    last_bear_ob_ce = np.nan
     last_bear_ob_age = 9999
 
     for i in range(impulse_bars + 1, n):
         ob_idx = i - impulse_bars
 
-        # ── Bullish OB: bearish candle at ob_idx ──────────────────
-        if c.iloc[ob_idx] < o.iloc[ob_idx]:  # bearish candle
+        # Bullish OB: bearish candle at ob_idx
+        if c.iloc[ob_idx] < o.iloc[ob_idx]:
             future_high = h.iloc[ob_idx + 1:i + 1].max()
             impulse_size = future_high - c.iloc[ob_idx]
-            ob_body = o.iloc[ob_idx] - c.iloc[ob_idx]  # open - close for bearish
+            ob_body = o.iloc[ob_idx] - c.iloc[ob_idx]
             if (impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx] and
                     ob_body >= min_ob_body_atr * atr_s.iloc[ob_idx]):
-                last_bull_ob_high = o.iloc[ob_idx]   # open (top of body)
-                last_bull_ob_low = c.iloc[ob_idx]    # close (bottom of body)
+                last_bull_ob_high = o.iloc[ob_idx]
+                last_bull_ob_low = c.iloc[ob_idx]
                 last_bull_ob_ce = (last_bull_ob_high + last_bull_ob_low) / 2.0
                 last_bull_ob_age = 0
 
-        # ── Bearish OB: bullish candle at ob_idx ──────────────────
-        if c.iloc[ob_idx] > o.iloc[ob_idx]:  # bullish candle
+        # Bearish OB: bullish candle at ob_idx
+        if c.iloc[ob_idx] > o.iloc[ob_idx]:
             future_low = l.iloc[ob_idx + 1:i + 1].min()
             impulse_size = c.iloc[ob_idx] - future_low
-            ob_body = c.iloc[ob_idx] - o.iloc[ob_idx]  # close - open for bullish
+            ob_body = c.iloc[ob_idx] - o.iloc[ob_idx]
             if (impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx] and
                     ob_body >= min_ob_body_atr * atr_s.iloc[ob_idx]):
-                last_bear_ob_high = c.iloc[ob_idx]   # close (top of body)
-                last_bear_ob_low = o.iloc[ob_idx]    # open (bottom of body)
+                last_bear_ob_high = c.iloc[ob_idx]
+                last_bear_ob_low = o.iloc[ob_idx]
                 last_bear_ob_ce = (last_bear_ob_high + last_bear_ob_low) / 2.0
                 last_bear_ob_age = 0
 
-        # Age existing OBs
         if last_bull_ob_age < 9999:
             last_bull_ob_age += 1
         if last_bear_ob_age < 9999:
@@ -145,11 +133,10 @@ def detect_order_blocks(
         curr_high = h.iloc[i]
         curr_close = c.iloc[i]
 
-        # ── Bullish OB active check ────────────────────────────────
+        # Bullish OB active check
         if (not np.isnan(last_bull_ob_high) and
                 last_bull_ob_age < ob_validity_bars):
             if use_ce_entry:
-                # Price touched at or below CE (50% of OB) but didn't close below OB low
                 in_zone = (curr_low <= last_bull_ob_ce and
                            curr_close >= last_bull_ob_low)
             else:
@@ -160,7 +147,7 @@ def detect_order_blocks(
                 bull_ob_high[i] = last_bull_ob_high
                 bull_ob_low[i] = last_bull_ob_low
 
-        # ── Bearish OB active check ────────────────────────────────
+        # Bearish OB active check
         if (not np.isnan(last_bear_ob_high) and
                 last_bear_ob_age < ob_validity_bars):
             if use_ce_entry:
@@ -174,7 +161,7 @@ def detect_order_blocks(
                 bear_ob_high[i] = last_bear_ob_high
                 bear_ob_low[i] = last_bear_ob_low
 
-        # ── Invalidation ──────────────────────────────────────────
+        # Invalidation
         if not np.isnan(last_bull_ob_low) and curr_close < last_bull_ob_low:
             last_bull_ob_high = np.nan
             last_bull_ob_low = np.nan
@@ -191,37 +178,62 @@ def detect_order_blocks(
             bear_ob_active, bear_ob_high, bear_ob_low)
 
 
+def is_btc_data(df_index: pd.DatetimeIndex) -> bool:
+    """Detect if data is 24/7 (BTC) by checking weekend coverage."""
+    if len(df_index) < 100:
+        return False
+    # Check if there are bars on weekends (Saturday = 5, Sunday = 6)
+    weekdays = df_index.dayofweek
+    weekend_bars = ((weekdays == 5) | (weekdays == 6)).sum()
+    return weekend_bars > len(df_index) * 0.1
+
+
 class ICTStrategy(Strategy):
     """
-    Order Block specialist strategy with CE (Consequent Encroachment) entry.
+    Order Block strategy with instrument-aware parameters.
 
-    Bullish OB setup:
-    - Last bearish candle before strong bullish impulse (>= min_impulse_atr * ATR)
-    - OB body >= min_ob_body_atr * ATR (filters tiny OBs)
-    - Price retraces to OB 50% level (CE)
-    - In killzone session
-    - Above EMA200 (uptrend)
-    - Enter long, SL below OB low, TP at rr_ratio:1
-
-    Bearish OB setup (mirror image).
+    QQQ: NY open session, EMA200 trend, RR=2.5 (proven to work)
+    BTC: London+NY session, EMA50 trend, RR=1.5 (higher win rate target)
     """
 
-    # ── Parameters ─────────────────────────────────────────────────
-    impulse_bars      = 5      # bars to measure impulse after OB
-    min_impulse_atr   = 2.0    # min impulse size in ATR multiples
-    ob_validity_bars  = 40     # max bars OB remains valid
-    min_ob_body_atr   = 0.3    # min OB body size in ATR (filter tiny OBs)
+    # ── Base Parameters (QQQ-tuned) ────────────────────────────────
+    impulse_bars      = 5
+    min_impulse_atr   = 2.0
+    ob_validity_bars  = 40
+    min_ob_body_atr   = 0.3
     atr_period        = 14
-    trend_period      = 200    # EMA for trend filter
-    rr_ratio          = 2.5    # reward-to-risk (slightly higher)
-    atr_sl_mult       = 0.5    # SL buffer below OB low
+    trend_period      = 200
+    rr_ratio          = 2.5
+    atr_sl_mult       = 0.5
     session           = "ny_open"
-    use_ce_entry      = 1      # 1 = enter at CE (50%), 0 = enter at OB high
+    use_ce_entry      = 1
+
+    # ── BTC override parameters ────────────────────────────────────
+    btc_trend_period  = 50     # faster EMA for BTC
+    btc_rr_ratio      = 1.5    # lower RR = higher win rate for BTC
+    btc_session       = "london_ny"  # London+NY for BTC
+    btc_min_impulse   = 1.5    # slightly lower impulse threshold
+    btc_ob_validity   = 30     # fresher OBs for BTC
+    btc_atr_sl_mult   = 0.3    # tighter SL for BTC
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
         idx = self.data.df.index
-        _session_mask = make_session_mask(idx, self.session)
+        self._is_btc = is_btc_data(idx)
+
+        # Choose parameters based on instrument
+        if self._is_btc:
+            session_name = self.btc_session
+            trend_p = self.btc_trend_period
+            impulse_atr = self.btc_min_impulse
+            ob_validity = self.btc_ob_validity
+        else:
+            session_name = self.session
+            trend_p = self.trend_period
+            impulse_atr = self.min_impulse_atr
+            ob_validity = self.ob_validity_bars
+
+        _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
                                  name="Session", overlay=False)
 
@@ -229,7 +241,7 @@ class ICTStrategy(Strategy):
                           self.data.High, self.data.Low, self.data.Close,
                           self.atr_period, name="ATR", overlay=False)
 
-        self.trend_ema = self.I(compute_ema, self.data.Close, self.trend_period,
+        self.trend_ema = self.I(compute_ema, self.data.Close, trend_p,
                                 name="TrendEMA", overlay=True)
 
         _atr = compute_atr(self.data.High, self.data.Low, self.data.Close, self.atr_period)
@@ -238,8 +250,8 @@ class ICTStrategy(Strategy):
             self.data.Open, self.data.High, self.data.Low, self.data.Close,
             _atr,
             impulse_bars=self.impulse_bars,
-            min_impulse_atr=self.min_impulse_atr,
-            ob_validity_bars=self.ob_validity_bars,
+            min_impulse_atr=impulse_atr,
+            ob_validity_bars=ob_validity,
             min_ob_body_atr=self.min_ob_body_atr,
             use_ce_entry=bool(self.use_ce_entry),
         )
@@ -271,13 +283,21 @@ class ICTStrategy(Strategy):
         above_ema = price > self.trend_ema[-1]
         below_ema = price < self.trend_ema[-1]
 
+        # Choose RR and SL mult based on instrument
+        if self._is_btc:
+            rr = self.btc_rr_ratio
+            sl_mult = self.btc_atr_sl_mult
+        else:
+            rr = self.rr_ratio
+            sl_mult = self.atr_sl_mult
+
         # ── LONG: Bullish OB retracement ─────────────────────────────
         if self.bull_ob_active[-1] and in_sess and above_ema:
             ob_low  = self.bull_ob_low[-1]
             ob_high = self.bull_ob_high[-1]
             if ob_low > 0 and ob_high > ob_low:
-                sl = ob_low - atr * self.atr_sl_mult
-                tp = price + (price - sl) * self.rr_ratio
+                sl = ob_low - atr * sl_mult
+                tp = price + (price - sl) * rr
                 if sl > 0 and tp > price and sl < price:
                     self.buy(sl=sl, tp=tp)
 
@@ -286,8 +306,8 @@ class ICTStrategy(Strategy):
             ob_low  = self.bear_ob_low[-1]
             ob_high = self.bear_ob_high[-1]
             if ob_high > 0 and ob_high > ob_low:
-                sl = ob_high + atr * self.atr_sl_mult
-                tp = price - (sl - price) * self.rr_ratio
+                sl = ob_high + atr * sl_mult
+                tp = price - (sl - price) * rr
                 if sl > price and tp > 0:
                     self.sell(sl=sl, tp=tp)
 
