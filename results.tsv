@@ -81,3 +81,5 @@ a71cf4b	BTC	-1.344730	9.0709	38.8889	54	0.5714	-9.0709	ok	1. **What's worked**: 
 54438d5	BTC	-0.450306	11.7923	44.8980	147	0.8666	-6.4190	ok	Looking at the results: [discard]
 5c82081	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	Looking at the results: [discard]
 5c82081	BTC	0.000000	0.0000	0.0000	14	0.0000	0.0000	insufficient_trades	Looking at the results: [discard]
+3ad6551	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	Looking at the results: [discard]
+3ad6551	BTC	-1.224021	18.9238	42.6230	122	0.6711	-13.7423	ok	Looking at the results: [discard]
