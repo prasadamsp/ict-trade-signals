@@ -310,6 +310,7 @@ class ICTStrategy(Strategy):
     btc_ob_validity       = 40     # extended from 30
     btc_atr_sl_mult       = 0.4    # slightly tighter SL
     btc_swing_proximity   = 3.0
+    btc_impulse_bars      = 10    # Increased impulse bars for BTC to filter out noise
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -323,12 +324,14 @@ class ICTStrategy(Strategy):
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
             swing_prox = self.btc_swing_proximity
+            impulse_bars = self.btc_impulse_bars
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
             swing_prox = self.swing_proximity_atr
+            impulse_bars = self.impulse_bars
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -358,7 +361,7 @@ class ICTStrategy(Strategy):
             _atr,
             _swing_high,
             _swing_low,
-            impulse_bars=self.impulse_bars,
+            impulse_bars=impulse_bars,
             min_impulse_atr=impulse_atr,
             ob_validity_bars=ob_validity,
             min_ob_body_atr=self.min_ob_body_atr,
