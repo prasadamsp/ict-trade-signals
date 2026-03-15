@@ -306,7 +306,7 @@ class ICTStrategy(Strategy):
     btc_trend_period      = 50
     btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
     btc_session           = "london_ny"
-    btc_min_impulse       = 1.5
+    btc_min_impulse       = 2.0    # changed from 1.5 to 2.0
     btc_ob_validity       = 40     # extended from 30
     btc_atr_sl_mult       = 0.4    # slightly tighter SL
     btc_swing_proximity   = 3.0
@@ -445,3 +445,4 @@ if __name__ == "__main__":
         print(f"{'='*50}")
         metrics = evaluate(ICTStrategy, instrument)
         print_metrics(metrics, instrument)
+
