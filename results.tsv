@@ -45,3 +45,5 @@ dcaa097	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	1. **What worked**: BTC
 dcaa097	BTC	-0.100035	6.5615	38.2979	47	0.9568	-1.1429	ok	1. **What worked**: BTC got Sharpe 0.255 with 53.5% win rate (e6f1fef) — positive win rate! QQQ only got 7 trades (insuf
 66b3fba	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	1. **What worked**: QQQ has Sharpe 1.217 with 42.9% win rate and only 21 trades — very selective and profitable. BTC is 
 66b3fba	BTC	0.000000	0.0000	0.0000	16	0.0000	0.0000	insufficient_trades	1. **What worked**: QQQ has Sharpe 1.217 with 42.9% win rate and only 21 trades — very selective and profitable. BTC is 
+f1b357d	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	1. **What worked**: QQQ has Sharpe 1.217 with 42.9% win rate, 21 trades — excellent selectivity. BTC is getting insuffic
+f1b357d	BTC	-2.051682	29.4693	32.0388	206	0.6490	-28.8188	ok	1. **What worked**: QQQ has Sharpe 1.217 with 42.9% win rate, 21 trades — excellent selectivity. BTC is getting insuffic
