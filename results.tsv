@@ -21,3 +21,5 @@ d71d3d1	QQQ	-0.709328	24.3891	37.1069	159	0.8647	-17.0031	ok	baseline
 d71d3d1	BTC	-0.758226	25.5646	38.0435	184	0.8979	-16.6542	ok	baseline
 2a23e74	QQQ	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	1. **What hasn't worked**: Every strategy loses money with 25-39% win rates. FVG-based entries fire too frequently at ra
 2a23e74	BTC	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	1. **What hasn't worked**: Every strategy loses money with 25-39% win rates. FVG-based entries fire too frequently at ra
+8c6c122	QQQ	-0.575493	10.5850	37.5000	24	0.7367	-5.0916	ok	Looking at the results: [discard]
+8c6c122	BTC	-0.809825	18.8106	31.5789	38	0.8310	-8.7512	ok	Looking at the results: [discard]
