@@ -2,8 +2,8 @@
 strategy.py — AGENT EDITS THIS FILE.
 
 Order Block specialist strategy with instrument-aware parameters:
-- QQQ: NY open session, EMA100 trend filter, RR=3.0
-- BTC: all_sessions, EMA100 trend filter, RR=2.0 (more trades, better expectancy)
+- QQQ: NY open session, EMA200 trend filter, RR=2.5
+- BTC: London+NY session, EMA50 trend filter, RR=1.5 (higher win rate)
 - Detect last bearish candle before strong N-bar bullish move (bullish OB)
 - Detect last bullish candle before strong N-bar bearish move (bearish OB)
 - Enter at OB 50% level (Consequent Encroachment) for higher precision
@@ -41,8 +41,6 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
             ((t >= 20.0) | (t < 1.0)) |
             ((t >= 15.0) & (t < 16.0))
         )
-    elif session == "full":
-        mask = np.ones(len(df_index), dtype=bool)
     else:
         mask = np.ones(len(df_index), dtype=bool)
 
@@ -163,7 +161,7 @@ def detect_order_blocks(
                 bear_ob_high[i] = last_bear_ob_high
                 bear_ob_low[i] = last_bear_ob_low
 
-        # Invalidation: close below OB low for bull OB, close above OB high for bear OB
+        # Invalidation
         if not np.isnan(last_bull_ob_low) and curr_close < last_bull_ob_low:
             last_bull_ob_high = np.nan
             last_bull_ob_low = np.nan
@@ -184,6 +182,7 @@ def is_btc_data(df_index: pd.DatetimeIndex) -> bool:
     """Detect if data is 24/7 (BTC) by checking weekend coverage."""
     if len(df_index) < 100:
         return False
+    # Check if there are bars on weekends (Saturday = 5, Sunday = 6)
     weekdays = df_index.dayofweek
     weekend_bars = ((weekdays == 5) | (weekdays == 6)).sum()
     return weekend_bars > len(df_index) * 0.1
@@ -193,8 +192,8 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with instrument-aware parameters.
 
-    QQQ: NY open session, EMA100 trend, RR=3.0
-    BTC: all_sessions, EMA100 trend, RR=2.0 (more trades, better expectancy)
+    QQQ: NY open session, EMA200 trend, RR=2.5 (proven to work)
+    BTC: London+NY session, EMA50 trend, RR=1.5 (higher win rate target)
     """
 
     # ── Base Parameters (QQQ-tuned) ────────────────────────────────
@@ -203,20 +202,19 @@ class ICTStrategy(Strategy):
     ob_validity_bars  = 40
     min_ob_body_atr   = 0.3
     atr_period        = 14
-    trend_period      = 100      # EMA100 for QQQ (less restrictive than EMA200)
-    rr_ratio          = 3.0      # Higher RR for QQQ
+    trend_period      = 200
+    rr_ratio          = 2.5
     atr_sl_mult       = 0.5
     session           = "ny_open"
     use_ce_entry      = 1
 
     # ── BTC override parameters ────────────────────────────────────
-    btc_trend_period  = 100      # EMA100 for BTC
-    btc_rr_ratio      = 2.0      # RR=2.0 for BTC — better expectancy than 1.5
-    btc_session       = "full"   # All hours for BTC to get enough trades
-    btc_min_impulse   = 1.0      # Lower threshold for BTC — more volatile
-    btc_ob_validity   = 60       # Longer validity for BTC
-    btc_atr_sl_mult   = 0.5      # Standard SL for BTC
-    btc_min_ob_body   = 0.2      # Smaller body requirement for BTC
+    btc_trend_period  = 50     # faster EMA for BTC
+    btc_rr_ratio      = 1.5    # lower RR = higher win rate for BTC
+    btc_session       = "london_ny"  # London+NY for BTC
+    btc_min_impulse   = 1.5    # slightly lower impulse threshold
+    btc_ob_validity   = 30     # fresher OBs for BTC
+    btc_atr_sl_mult   = 0.3    # tighter SL for BTC
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -229,13 +227,11 @@ class ICTStrategy(Strategy):
             trend_p = self.btc_trend_period
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
-            min_body = self.btc_min_ob_body
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
-            min_body = self.min_ob_body_atr
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -256,7 +252,7 @@ class ICTStrategy(Strategy):
             impulse_bars=self.impulse_bars,
             min_impulse_atr=impulse_atr,
             ob_validity_bars=ob_validity,
-            min_ob_body_atr=min_body,
+            min_ob_body_atr=self.min_ob_body_atr,
             use_ce_entry=bool(self.use_ce_entry),
         )
 
