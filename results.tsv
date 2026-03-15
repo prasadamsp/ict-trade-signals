@@ -15,3 +15,5 @@ a3ae21e	BTC	-0.490440	24.9864	36.6762	349	0.9147	-17.4802	ok	baseline
 3803688	BTC	-2.151937	24.5582	35.4651	172	0.6400	-21.9346	ok	1. **What hasn't worked**: All strategies are losing money with win rates of 25-39%. The FVG signals are firing too freq
 bf44708	QQQ	-2.729186	46.6827	26.4249	193	0.5981	-43.9263	ok	1. **What hasn't worked**: Every strategy so far loses money with win rates of 25-39%. FVG signals fire too frequently a
 bf44708	BTC	-1.755856	41.0780	28.2700	237	0.7445	-34.3309	ok	1. **What hasn't worked**: Every strategy so far loses money with win rates of 25-39%. FVG signals fire too frequently a
+c5d436f	QQQ	0.000000	0.0000	0.0000	2	0.0000	0.0000	insufficient_trades	Looking at the results, every strategy has been losing money with 25-39% win rates. The issue is clear: we're taking tra
+c5d436f	BTC	0.000000	0.0000	0.0000	6	0.0000	0.0000	insufficient_trades	Looking at the results, every strategy has been losing money with 25-39% win rates. The issue is clear: we're taking tra
