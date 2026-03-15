@@ -411,9 +411,10 @@ def _research_loop(tag, instruments, agent_type, max_experiments):
         # Write new strategy.py
         Path("strategy.py").write_text(new_code)
 
-        # Git commit the change
+        # Git commit the change — sanitize message (remove backticks/quotes/newlines)
         git("add strategy.py")
-        commit_msg = f"exp{experiment_num:04d}: {description[:80]}"
+        safe_desc = description[:80].replace("`", "'").replace('"', "'").replace("\n", " ")
+        commit_msg = f"exp{experiment_num:04d}: {safe_desc}"
         try:
             git(f'commit -m "{commit_msg}"')
         except RuntimeError as e:
