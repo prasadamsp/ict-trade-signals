@@ -4,7 +4,7 @@ strategy.py — AGENT EDITS THIS FILE.
 Order Block specialist strategy — structural OB with swing point filter.
 QQQ: NY open session, EMA200 trend filter, RR=2.5
 OB must be at/near a previous swing high/low for structural significance.
-Added RSI momentum filter to improve win rate.
+BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
 """
 
 from __future__ import annotations
@@ -85,7 +85,6 @@ def compute_swing_highs_lows(
     h = pd.Series(high)
     l = pd.Series(low)
 
-    # Use rolling max/min — only mark as swing if it's the peak in the window
     roll_max = h.rolling(window=2 * lookback + 1, center=True, min_periods=lookback).max()
     roll_min = l.rolling(window=2 * lookback + 1, center=True, min_periods=lookback).min()
 
@@ -143,8 +142,7 @@ def detect_order_blocks(
     last_bear_ob_age = 9999
     last_bear_ob_structural = False
 
-    # Keep track of recent swing highs/lows for confluence check
-    recent_swing_window = 50  # look back N bars for swing points
+    recent_swing_window = 50
 
     for i in range(impulse_bars + 1, n):
         ob_idx = i - impulse_bars
@@ -152,8 +150,6 @@ def detect_order_blocks(
         if curr_atr <= 0:
             continue
 
-        # Check if ob_idx is near a swing low (structural support for bullish OB)
-        # Check if ob_idx is near a swing high (structural resistance for bearish OB)
         lookback_start = max(0, ob_idx - recent_swing_window)
 
         # Bullish OB: bearish candle at ob_idx
@@ -164,18 +160,16 @@ def detect_order_blocks(
             if (impulse_size >= min_impulse_atr * curr_atr and
                     ob_body >= min_ob_body_atr * curr_atr):
 
-                # Check swing low confluence: is the OB near a recent swing low?
                 is_structural = True
                 if require_swing_confluence:
-                    ob_level = c.iloc[ob_idx]  # bottom of bearish OB body
+                    ob_level = c.iloc[ob_idx]
                     recent_swings = sl_arr.iloc[lookback_start:ob_idx + 1]
                     nonzero_swings = recent_swings[recent_swings > 0]
                     if len(nonzero_swings) > 0:
-                        # Check if any swing low is within proximity_atr of OB level
                         distances = (ob_level - nonzero_swings).abs()
                         is_structural = (distances <= swing_proximity_atr * curr_atr).any()
                     else:
-                        is_structural = True  # no swings found, don't filter
+                        is_structural = True
 
                 if is_structural:
                     last_bull_ob_high = o.iloc[ob_idx]
@@ -192,10 +186,9 @@ def detect_order_blocks(
             if (impulse_size >= min_impulse_atr * curr_atr and
                     ob_body >= min_ob_body_atr * curr_atr):
 
-                # Check swing high confluence
                 is_structural = True
                 if require_swing_confluence:
-                    ob_level = c.iloc[ob_idx]  # top of bullish OB body
+                    ob_level = c.iloc[ob_idx]
                     recent_swings = sh.iloc[lookback_start:ob_idx + 1]
                     nonzero_swings = recent_swings[recent_swings > 0]
                     if len(nonzero_swings) > 0:
@@ -280,17 +273,15 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    Key insight: OBs at/near previous swing highs/lows are structurally significant.
-    QQQ: NY open session, EMA200 trend, RR=2.5
-    BTC: London+NY session, EMA50 trend, RR=1.5
-    Added RSI filter for momentum confirmation.
+    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
+    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
     """
 
     # ── Base Parameters (QQQ-tuned) ────────────────────────────────
     impulse_bars          = 5
-    min_impulse_atr       = 2.0
-    ob_validity_bars      = 40
-    min_ob_body_atr       = 0.3
+    min_impulse_atr       = 1.5    # relaxed from 2.0 to get more QQQ trades
+    ob_validity_bars      = 60     # extended from 40
+    min_ob_body_atr       = 0.2    # relaxed from 0.3
     atr_period            = 14
     trend_period          = 200
     rr_ratio              = 2.5
@@ -299,26 +290,26 @@ class ICTStrategy(Strategy):
     use_ce_entry          = 1
 
     # ── Swing confluence filter ─────────────────────────────────────
-    swing_lookback        = 10   # bars each side for swing detection
-    swing_proximity_atr   = 2.0  # OB within N ATR of swing point
-    require_swing         = 1    # 1=require swing confluence, 0=disable
+    swing_lookback        = 10
+    swing_proximity_atr   = 3.0    # widened from 2.0 to allow more trades
+    require_swing         = 1
 
     # ── RSI filter ─────────────────────────────────────────────────
     rsi_period            = 14
-    rsi_long_min          = 35   # don't buy if RSI < 35 (not yet recovering)
-    rsi_long_max          = 65   # don't buy if RSI > 65 (overbought)
-    rsi_short_min         = 35   # don't sell if RSI < 35 (oversold)
-    rsi_short_max         = 65   # don't sell if RSI > 65 (not yet declining)
+    rsi_long_min          = 30     # relaxed from 35
+    rsi_long_max          = 70     # relaxed from 65
+    rsi_short_min         = 30
+    rsi_short_max         = 70
     use_rsi_filter        = 1
 
     # ── BTC override parameters ────────────────────────────────────
     btc_trend_period      = 50
-    btc_rr_ratio          = 1.5
+    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
     btc_session           = "london_ny"
     btc_min_impulse       = 1.5
-    btc_ob_validity       = 30
-    btc_atr_sl_mult       = 0.3
-    btc_swing_proximity   = 3.0  # BTC more volatile, wider swing proximity
+    btc_ob_validity       = 40     # extended from 30
+    btc_atr_sl_mult       = 0.4    # slightly tighter SL
+    btc_swing_proximity   = 3.0
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
