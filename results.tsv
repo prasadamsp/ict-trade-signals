@@ -1,3 +1,5 @@
 commit	instrument	sharpe	max_dd_pct	win_rate	num_trades	profit_factor	return_pct	status	description
 a3ae21e	QQQ	-0.834782	30.6062	35.2941	204	0.8420	-23.1708	ok	baseline
 a3ae21e	BTC	-0.490440	24.9864	36.6762	349	0.9147	-17.4802	ok	baseline
+8ccb27d	QQQ	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	1. **Baseline is losing money** - win rate ~35-36%, negative Sharpe on both instruments. The baseline FVG+OB+killzone wi
+8ccb27d	BTC	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	1. **Baseline is losing money** - win rate ~35-36%, negative Sharpe on both instruments. The baseline FVG+OB+killzone wi
