@@ -1,12 +1,17 @@
 """
 strategy.py — AGENT EDITS THIS FILE.
 
-Experiment: Pure liquidity sweep reversal strategy.
-- Enter LONG after SSL sweep (low breaks N-bar low, closes above it)
-- Enter SHORT after BSL sweep (high breaks N-bar high, closes below it)
-- NY Open session only (9:30-11:30 AM ET) — highest probability
-- ATR-based stops: 1.0× ATR, 2.5:1 RR
-- No trend filter — sweeps are inherently counter-trend setups
+This is the only file the research agent modifies.
+Everything is fair game: signal logic, parameters, entry/exit rules,
+indicator combinations, killzone selection, position sizing.
+
+What you CANNOT do:
+  - Modify market.py (evaluation harness is fixed)
+  - Add new package dependencies not in pyproject.toml
+  - Use future data (.shift(-N) with negative N is look-ahead bias)
+
+The goal: maximize Sharpe ratio across QQQ and BTC.
+Run:  python strategy.py
 """
 
 from __future__ import annotations
@@ -17,6 +22,78 @@ import pandas as pd
 from backtesting import Strategy
 
 from market import evaluate, killzone_mask, market_structure, print_metrics
+
+# ============================================================
+# ICT SIGNAL FUNCTIONS
+# All functions take numpy arrays and return numpy boolean arrays.
+# Must use only past/current data (no negative shifts).
+# ============================================================
+
+def detect_bullish_fvg(high: np.ndarray, low: np.ndarray,
+                        threshold: float = 0.002) -> np.ndarray:
+    """
+    Bullish FVG: current low > 2 bars ago high (gap left unfilled).
+    Safe: only uses past data via shift(2). ✓
+    """
+    h = pd.Series(high)
+    l = pd.Series(low)
+    gap_pct = (l - h.shift(2)) / h.shift(2)
+    return ((gap_pct > 0) & (gap_pct >= threshold)).fillna(False).values
+
+
+def detect_bearish_fvg(high: np.ndarray, low: np.ndarray,
+                        threshold: float = 0.002) -> np.ndarray:
+    """
+    Bearish FVG: 2 bars ago low > current high.
+    Safe: only uses past data. ✓
+    """
+    h = pd.Series(high)
+    l = pd.Series(low)
+    gap_pct = (l.shift(2) - h) / h
+    return ((gap_pct > 0) & (gap_pct >= threshold)).fillna(False).values
+
+
+def recent_bullish_fvg(high: np.ndarray, low: np.ndarray,
+                        threshold: float = 0.002, window: int = 5) -> np.ndarray:
+    """
+    True if a bullish FVG occurred within the last `window` bars.
+    Allows entry on the bars AFTER the FVG forms — more realistic. ✓
+    """
+    signal = detect_bullish_fvg(high, low, threshold)
+    return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
+
+
+def recent_bearish_fvg(high: np.ndarray, low: np.ndarray,
+                        threshold: float = 0.002, window: int = 5) -> np.ndarray:
+    """True if a bearish FVG occurred within the last `window` bars."""
+    signal = detect_bearish_fvg(high, low, threshold)
+    return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
+
+
+def detect_ssl_sweep(low: np.ndarray, close: np.ndarray,
+                     lookback: int = 20) -> np.ndarray:
+    """
+    Sell-side liquidity sweep: current low breaks prior N-bar low
+    but closes ABOVE it (stop hunt then reversal).
+    Long signal. ✓
+    """
+    l = pd.Series(low)
+    c = pd.Series(close)
+    prior_low = l.shift(1).rolling(window=lookback).min()
+    return ((l < prior_low) & (c > prior_low)).fillna(False).values
+
+
+def detect_bsl_sweep(high: np.ndarray, close: np.ndarray,
+                     lookback: int = 20) -> np.ndarray:
+    """
+    Buy-side liquidity sweep: current high breaks prior N-bar high
+    but closes BELOW it (stop hunt then reversal).
+    Short signal. ✓
+    """
+    h = pd.Series(high)
+    c = pd.Series(close)
+    prior_high = h.shift(1).rolling(window=lookback).max()
+    return ((h > prior_high) & (c < prior_high)).fillna(False).values
 
 
 def compute_atr(high: np.ndarray, low: np.ndarray,
@@ -29,64 +106,37 @@ def compute_atr(high: np.ndarray, low: np.ndarray,
     return tr.ewm(span=period, adjust=False).mean().fillna(0).values
 
 
-def detect_ssl_sweep(low: np.ndarray, close: np.ndarray,
-                     lookback: int = 20) -> np.ndarray:
-    """
-    Sell-side liquidity sweep: current low breaks prior N-bar low
-    but closes ABOVE it (stop hunt then reversal). Long signal. ✓
-    """
-    l = pd.Series(low)
-    c = pd.Series(close)
-    prior_low = l.shift(1).rolling(window=lookback).min()
-    return ((l < prior_low) & (c > prior_low)).fillna(False).values
-
-
-def detect_bsl_sweep(high: np.ndarray, close: np.ndarray,
-                     lookback: int = 20) -> np.ndarray:
-    """
-    Buy-side liquidity sweep: current high breaks prior N-bar high
-    but closes BELOW it (stop hunt then reversal). Short signal. ✓
-    """
-    h = pd.Series(high)
-    c = pd.Series(close)
-    prior_high = h.shift(1).rolling(window=lookback).max()
-    return ((h > prior_high) & (c < prior_high)).fillna(False).values
-
-
-def compute_ema(close: np.ndarray, span: int) -> np.ndarray:
-    """EMA — no look-ahead. ✓"""
-    return pd.Series(close).ewm(span=span, adjust=False).mean().fillna(0).values
-
-
 def compute_session_mask(close: np.ndarray, session: str = "ny_open") -> np.ndarray:
     """
-    Compute session mask from the Close series index (DatetimeIndex in US/Eastern). ✓
+    Compute session mask from the Close series index (DatetimeIndex in US/Eastern).
+    Avoids zero-arg lambda issues in backtesting.py. ✓
+
+    session options: ny_open, london, asian, ny_close, all_sessions
     """
     idx = pd.Series(close).index
     if hasattr(idx, 'hour'):
         h = idx.hour
         m = idx.minute
     else:
+        # Fallback: all True
         return np.ones(len(close), dtype=bool)
 
     t = h + m / 60.0  # decimal hour
 
     if session == "ny_open":
-        mask = (t >= 9.5) & (t < 11.5)
+        mask = (t >= 9.5) & (t < 11.5)        # 9:30 AM – 11:30 AM
     elif session == "london":
-        mask = (t >= 2.0) & (t < 5.0)
+        mask = (t >= 2.0) & (t < 5.0)         # 2:00 AM – 5:00 AM
     elif session == "asian":
-        mask = (t >= 20.0) | (t < 1.0)
+        mask = (t >= 20.0) | (t < 1.0)        # 8:00 PM – 1:00 AM
     elif session == "ny_close":
-        mask = (t >= 15.0) & (t < 16.0)
-    elif session == "london_ny":
-        mask = ((t >= 2.0) & (t < 5.0)) | ((t >= 9.5) & (t < 11.5))
+        mask = (t >= 15.0) & (t < 16.0)       # 3:00 PM – 4:00 PM
     elif session == "all_sessions":
         mask = (
-            ((t >= 9.5) & (t < 11.5)) |
-            ((t >= 2.0) & (t < 5.0)) |
-            ((t >= 20.0) | (t < 1.0)) |
-            ((t >= 15.0) & (t < 16.0))
+            ((t >= 9.5) & (t < 11.5)) |       # NY Open
+            ((t >= 2.0) & (t < 5.0))  |       # London
+            ((t >= 20.0) | (t < 1.0)) |       # Asian
+            ((t >= 15.0) & (t < 16.0))        # NY Close
         )
     else:
         mask = np.ones(len(close), dtype=bool)
@@ -94,135 +144,111 @@ def compute_session_mask(close: np.ndarray, session: str = "ny_open") -> np.ndar
     return np.array(mask, dtype=bool)
 
 
-def detect_swing_high(high: np.ndarray, lookback: int = 5) -> np.ndarray:
-    """
-    Swing high: current bar's high is the highest in the last `lookback` bars
-    (not including future bars — no look-ahead). ✓
-    """
-    h = pd.Series(high)
-    rolling_max = h.shift(1).rolling(window=lookback).max()
-    return (h > rolling_max).fillna(False).values
-
-
-def detect_swing_low(low: np.ndarray, lookback: int = 5) -> np.ndarray:
-    """
-    Swing low: current bar's low is the lowest in the last `lookback` bars. ✓
-    """
-    l = pd.Series(low)
-    rolling_min = l.shift(1).rolling(window=lookback).min()
-    return (l < rolling_min).fillna(False).values
-
-
-def recent_ssl_sweep(low: np.ndarray, close: np.ndarray,
-                     lookback: int = 20, window: int = 3) -> np.ndarray:
-    """SSL sweep within last `window` bars. ✓"""
-    signal = detect_ssl_sweep(low, close, lookback)
-    return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
-
-
-def recent_bsl_sweep(high: np.ndarray, close: np.ndarray,
-                     lookback: int = 20, window: int = 3) -> np.ndarray:
-    """BSL sweep within last `window` bars. ✓"""
-    signal = detect_bsl_sweep(high, close, lookback)
-    return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
-
-
 # ============================================================
-# ICT STRATEGY — Liquidity Sweep Reversal
+# ICT STRATEGY — agent modifies this class
 # ============================================================
 
 class ICTStrategy(Strategy):
     """
-    ICT Liquidity Sweep Reversal Strategy.
+    Baseline ICT strategy v2: FVG at killzone with EMA trend filter.
 
-    Core logic:
-      LONG:  SSL sweep (stop hunt below prior lows) → price snaps back up
-             Entry on next bar after sweep during NY Open session
-      SHORT: BSL sweep (stop hunt above prior highs) → price snaps back down
-             Entry on next bar after sweep during NY Open session
+    Logic:
+      Long:  recent bullish FVG (last 5 bars) + NY Open killzone + uptrend
+      Short: recent bearish FVG (last 5 bars) + NY Open killzone + downtrend
 
-    For BTC: also trade London session sweeps (2-5 AM ET).
+    The "recent FVG" window allows entry a few bars after the FVG forms,
+    which is more realistic than requiring FVG and killzone at the exact same bar.
 
-    Stop: 1.0× ATR below/above the sweep candle's low/high
-    TP:   2.5:1 RR
+    Stop loss:  1.5 × ATR
+    Take profit: 2.0:1 RR
     """
 
     # ── Tunable parameters ────────────────────────────────────────────
-    liq_lookback  = 20      # bars to look back for swing high/low to sweep
-    sweep_window  = 2       # bars of recency for sweep signal
-    atr_period    = 14      # ATR smoothing period
-    atr_sl_mult   = 1.0     # ATR multiplier for SL
-    rr_ratio      = 2.5     # reward-to-risk ratio
-    session       = "ny_open"  # session filter
+    fvg_threshold = 0.001   # min FVG size as fraction of price
+    fvg_window    = 5       # bars to look back for a recent FVG
+    liq_lookback  = 20      # bars for liquidity sweep detection
+    atr_period    = 14      # ATR period
+    rr_ratio      = 2.0     # reward-to-risk
+    atr_sl_mult   = 1.5     # ATR multiplier for SL distance
+    trend_fast    = 20      # fast EMA for trend
+    trend_slow    = 50      # slow EMA for trend
     # ─────────────────────────────────────────────────────────────────
 
     def init(self):
-        # ── Liquidity sweep signals ───────────────────────────────────
+        # ── FVG signals (with recency window) ────────────────────────
+        self.bull_fvg = self.I(
+            recent_bullish_fvg,
+            self.data.High, self.data.Low,
+            self.fvg_threshold, self.fvg_window,
+            name="Bull FVG", overlay=False,
+        )
+        self.bear_fvg = self.I(
+            recent_bearish_fvg,
+            self.data.High, self.data.Low,
+            self.fvg_threshold, self.fvg_window,
+            name="Bear FVG", overlay=False,
+        )
+
+        # ── Liquidity sweeps ─────────────────────────────────────────
         self.ssl = self.I(
-            recent_ssl_sweep,
-            self.data.Low, self.data.Close,
-            self.liq_lookback, self.sweep_window,
+            detect_ssl_sweep,
+            self.data.Low, self.data.Close, self.liq_lookback,
             name="SSL Sweep", overlay=False,
         )
         self.bsl = self.I(
-            recent_bsl_sweep,
-            self.data.High, self.data.Close,
-            self.liq_lookback, self.sweep_window,
+            detect_bsl_sweep,
+            self.data.High, self.data.Close, self.liq_lookback,
             name="BSL Sweep", overlay=False,
         )
 
-        # ── Session filter ────────────────────────────────────────────
+        # ── Session mask — pass Close so the DatetimeIndex is available ──
         self.in_session = self.I(
             compute_session_mask,
-            self.data.Close, self.session,
+            self.data.Close, "ny_open",
             name="Session", overlay=False,
         )
 
-        # ── ATR ───────────────────────────────────────────────────────
+        # ── Trend: EMA crossover ─────────────────────────────────────
+        close_s = pd.Series(self.data.Close)
+        fast_ema = close_s.ewm(span=self.trend_fast, adjust=False).mean().values
+        slow_ema = close_s.ewm(span=self.trend_slow, adjust=False).mean().values
+
+        self.uptrend   = self.I(lambda f, s: (f > s).astype(float),
+                                fast_ema, slow_ema, name="Uptrend", overlay=False)
+        self.downtrend = self.I(lambda f, s: (f < s).astype(float),
+                                fast_ema, slow_ema, name="Downtrend", overlay=False)
+
+        # ── ATR ──────────────────────────────────────────────────────
         self.atr = self.I(
             compute_atr,
             self.data.High, self.data.Low, self.data.Close, self.atr_period,
             name="ATR", overlay=False,
         )
 
-        # ── EMA trend (200-bar) for broad market context ──────────────
-        self.ema200 = self.I(
-            compute_ema, self.data.Close, 200,
-            name="EMA200", overlay=True,
-        )
-
     def next(self):
         if self.position:
             return
 
-        atr   = self.atr[-1]
-        price = self.data.Close[-1]
-
-        if atr <= 0 or price <= 0:
+        atr = self.atr[-1]
+        if atr <= 0:
             return
 
-        in_sess = self.in_session[-1]
-        sl_dist = atr * self.atr_sl_mult
+        price     = self.data.Close[-1]
+        in_sess   = self.in_session[-1]
+        sl_dist   = atr * self.atr_sl_mult
 
-        # ── LONG: SSL sweep + session ─────────────────────────────────
-        # Price swept below prior lows (stop hunt), then closed back above.
-        # Expectation: price runs back up (short covering + fresh longs).
-        if self.ssl[-1] and in_sess:
-            # Place stop below the recent swing low (sweep candle's low)
-            recent_low = min(self.data.Low[-3:])
-            sl = min(price - sl_dist, recent_low - atr * 0.5)
-            tp = price + abs(price - sl) * self.rr_ratio
-            if sl > 0 and sl < price and tp > price:
+        # ── LONG: recent bullish FVG + session + uptrend ─────────────
+        if self.bull_fvg[-1] and in_sess and self.uptrend[-1]:
+            sl = price - sl_dist
+            tp = price + sl_dist * self.rr_ratio
+            if sl > 0 and tp > price:
                 self.buy(sl=sl, tp=tp)
 
-        # ── SHORT: BSL sweep + session ────────────────────────────────
-        # Price swept above prior highs (stop hunt), then closed back below.
-        # Expectation: price runs back down (long liquidation + fresh shorts).
-        elif self.bsl[-1] and in_sess:
-            recent_high = max(self.data.High[-3:])
-            sl = max(price + sl_dist, recent_high + atr * 0.5)
-            tp = price - abs(sl - price) * self.rr_ratio
-            if sl > price and tp > 0 and tp < price:
+        # ── SHORT: recent bearish FVG + session + downtrend ──────────
+        elif self.bear_fvg[-1] and in_sess and self.downtrend[-1]:
+            sl = price + sl_dist
+            tp = price - sl_dist * self.rr_ratio
+            if sl > price and tp > 0:
                 self.sell(sl=sl, tp=tp)
 
 
