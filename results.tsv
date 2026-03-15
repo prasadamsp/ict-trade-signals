@@ -7,3 +7,5 @@ a3ae21e	BTC	-0.490440	24.9864	36.6762	349	0.9147	-17.4802	ok	baseline
 05d8a83	BTC	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	Looking at the results: [discard]
 9ce9612	QQQ	-1.236737	38.9535	35.8289	187	0.7858	-29.7128	ok	baseline
 9ce9612	BTC	-0.667570	24.2789	38.0952	399	0.9187	-20.2483	ok	baseline
+7846f45	QQQ	-2.119839	23.4028	12.5000	32	0.3115	-19.7840	ok	1. **What's happening**: Win rate is ~35-38%, which means we're losing more often than winning. With 2:1 RR, we need >33
+7846f45	BTC	-0.824431	21.9569	31.5789	76	0.8387	-13.4178	ok	1. **What's happening**: Win rate is ~35-38%, which means we're losing more often than winning. With 2:1 RR, we need >33
