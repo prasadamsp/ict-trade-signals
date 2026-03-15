@@ -4,9 +4,11 @@ strategy.py — AGENT EDITS THIS FILE.
 Order Block specialist strategy:
 - Detect last bearish candle before strong N-bar bullish move (bullish OB)
 - Detect last bullish candle before strong N-bar bearish move (bearish OB)
-- Enter when price retraces into OB zone during killzone
+- Enter at OB 50% level (Consequent Encroachment) for higher precision
 - Strong momentum filter: impulse >= min_impulse_atr * ATR
 - Trend filter: EMA200
+- Minimum OB body size filter
+- Instrument-aware session handling
 """
 
 from __future__ import annotations
@@ -23,18 +25,22 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
     t = df_index.hour + df_index.minute / 60.0
 
     if session == "ny_open":
-        mask = (t >= 9.5)  & (t < 11.5)
+        mask = (t >= 9.5) & (t < 11.5)
     elif session == "london":
-        mask = (t >= 2.0)  & (t < 5.0)
+        mask = (t >= 2.0) & (t < 5.0)
     elif session == "asian":
         mask = (t >= 20.0) | (t < 1.0)
     elif session == "ny_close":
         mask = (t >= 15.0) & (t < 16.0)
+    elif session == "london_ny":
+        mask = ((t >= 2.0) & (t < 5.0)) | ((t >= 9.5) & (t < 11.5))
+    elif session == "london_asian":
+        mask = ((t >= 2.0) & (t < 5.0)) | ((t >= 20.0) | (t < 1.0))
     elif session == "all_sessions":
         mask = (
-            ((t >= 9.5)  & (t < 11.5)) |
-            ((t >= 2.0)  & (t < 5.0))  |
-            ((t >= 20.0) | (t < 1.0))  |
+            ((t >= 9.5) & (t < 11.5)) |
+            ((t >= 2.0) & (t < 5.0)) |
+            ((t >= 20.0) | (t < 1.0)) |
             ((t >= 15.0) & (t < 16.0))
         )
     else:
@@ -65,22 +71,16 @@ def detect_order_blocks(
     impulse_bars: int = 5,
     min_impulse_atr: float = 2.0,
     ob_validity_bars: int = 50,
+    min_ob_body_atr: float = 0.3,
+    use_ce_entry: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Detect Order Blocks using vectorized pandas operations.
+    Detect Order Blocks.
     
     Bullish OB: Last bearish candle before a strong bullish impulse.
-    - Look at bar i: bearish candle (close < open)
-    - In next impulse_bars bars, price moves up by >= min_impulse_atr * ATR[i]
-    - OB zone: [low[i], high[i]] (or body: [close[i], open[i]] for bearish candle)
+    Bearish OB: Last bullish candle before a strong bearish impulse.
     
-    Returns arrays of OB zones (active when price is in zone):
-    - bull_ob_active: bool array, True when a bullish OB is active and price in zone
-    - bull_ob_high: top of bullish OB zone
-    - bull_ob_low: bottom of bullish OB zone
-    - bear_ob_active: bool array, True when a bearish OB is active and price in zone
-    - bear_ob_high: top of bearish OB zone  
-    - bear_ob_low: bottom of bearish OB zone
+    With CE entry: mark zone as active when price reaches OB 50% level.
     """
     n = len(close)
     o = pd.Series(open_)
@@ -88,117 +88,135 @@ def detect_order_blocks(
     l = pd.Series(low)
     c = pd.Series(close)
     atr_s = pd.Series(atr)
-    
+
     bull_ob_high = np.zeros(n)
     bull_ob_low = np.zeros(n)
     bull_ob_active = np.zeros(n, dtype=bool)
-    
+
     bear_ob_high = np.zeros(n)
     bear_ob_low = np.zeros(n)
     bear_ob_active = np.zeros(n, dtype=bool)
-    
+
     # Track most recent valid OB
     last_bull_ob_high = np.nan
     last_bull_ob_low = np.nan
+    last_bull_ob_ce = np.nan   # 50% level
     last_bull_ob_age = 9999
-    
+
     last_bear_ob_high = np.nan
     last_bear_ob_low = np.nan
+    last_bear_ob_ce = np.nan   # 50% level
     last_bear_ob_age = 9999
-    
+
     for i in range(impulse_bars + 1, n):
-        # Check if bar i-impulse_bars had a bearish OB candidate
-        # (we need to look back impulse_bars to see if the impulse happened)
         ob_idx = i - impulse_bars
-        
-        # Bullish OB: bearish candle at ob_idx, followed by bullish impulse
+
+        # ── Bullish OB: bearish candle at ob_idx ──────────────────
         if c.iloc[ob_idx] < o.iloc[ob_idx]:  # bearish candle
-            # Check impulse: max high in next impulse_bars vs close at ob_idx
-            future_high = h.iloc[ob_idx+1:i+1].max()
+            future_high = h.iloc[ob_idx + 1:i + 1].max()
             impulse_size = future_high - c.iloc[ob_idx]
-            if impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx]:
-                # Valid bullish OB — use body (close to open for bearish candle)
-                last_bull_ob_high = o.iloc[ob_idx]   # open is higher for bearish
-                last_bull_ob_low = c.iloc[ob_idx]    # close is lower for bearish
+            ob_body = o.iloc[ob_idx] - c.iloc[ob_idx]  # open - close for bearish
+            if (impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx] and
+                    ob_body >= min_ob_body_atr * atr_s.iloc[ob_idx]):
+                last_bull_ob_high = o.iloc[ob_idx]   # open (top of body)
+                last_bull_ob_low = c.iloc[ob_idx]    # close (bottom of body)
+                last_bull_ob_ce = (last_bull_ob_high + last_bull_ob_low) / 2.0
                 last_bull_ob_age = 0
-        
-        # Bearish OB: bullish candle at ob_idx, followed by bearish impulse
+
+        # ── Bearish OB: bullish candle at ob_idx ──────────────────
         if c.iloc[ob_idx] > o.iloc[ob_idx]:  # bullish candle
-            future_low = l.iloc[ob_idx+1:i+1].min()
+            future_low = l.iloc[ob_idx + 1:i + 1].min()
             impulse_size = c.iloc[ob_idx] - future_low
-            if impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx]:
-                # Valid bearish OB — use body
-                last_bear_ob_high = c.iloc[ob_idx]   # close is higher for bullish
-                last_bear_ob_low = o.iloc[ob_idx]    # open is lower for bullish
+            ob_body = c.iloc[ob_idx] - o.iloc[ob_idx]  # close - open for bullish
+            if (impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx] and
+                    ob_body >= min_ob_body_atr * atr_s.iloc[ob_idx]):
+                last_bear_ob_high = c.iloc[ob_idx]   # close (top of body)
+                last_bear_ob_low = o.iloc[ob_idx]    # open (bottom of body)
+                last_bear_ob_ce = (last_bear_ob_high + last_bear_ob_low) / 2.0
                 last_bear_ob_age = 0
-        
+
         # Age existing OBs
         if last_bull_ob_age < 9999:
             last_bull_ob_age += 1
         if last_bear_ob_age < 9999:
             last_bear_ob_age += 1
-        
-        # Check if current price is in OB zone (retracement)
+
         curr_low = l.iloc[i]
         curr_high = h.iloc[i]
         curr_close = c.iloc[i]
-        
-        # Bullish OB: price dips into zone from above
-        if (not np.isnan(last_bull_ob_high) and 
-            last_bull_ob_age < ob_validity_bars and
-            curr_low <= last_bull_ob_high and  # price entered zone
-            curr_close >= last_bull_ob_low):   # didn't close below zone (not invalidated)
-            bull_ob_active[i] = True
-            bull_ob_high[i] = last_bull_ob_high
-            bull_ob_low[i] = last_bull_ob_low
-        
-        # Bearish OB: price rallies into zone from below
+
+        # ── Bullish OB active check ────────────────────────────────
+        if (not np.isnan(last_bull_ob_high) and
+                last_bull_ob_age < ob_validity_bars):
+            if use_ce_entry:
+                # Price touched at or below CE (50% of OB) but didn't close below OB low
+                in_zone = (curr_low <= last_bull_ob_ce and
+                           curr_close >= last_bull_ob_low)
+            else:
+                in_zone = (curr_low <= last_bull_ob_high and
+                           curr_close >= last_bull_ob_low)
+            if in_zone:
+                bull_ob_active[i] = True
+                bull_ob_high[i] = last_bull_ob_high
+                bull_ob_low[i] = last_bull_ob_low
+
+        # ── Bearish OB active check ────────────────────────────────
         if (not np.isnan(last_bear_ob_high) and
-            last_bear_ob_age < ob_validity_bars and
-            curr_high >= last_bear_ob_low and  # price entered zone
-            curr_close <= last_bear_ob_high):  # didn't close above zone
-            bear_ob_active[i] = True
-            bear_ob_high[i] = last_bear_ob_high
-            bear_ob_low[i] = last_bear_ob_low
-        
-        # Invalidate OBs if price closes through them
+                last_bear_ob_age < ob_validity_bars):
+            if use_ce_entry:
+                in_zone = (curr_high >= last_bear_ob_ce and
+                           curr_close <= last_bear_ob_high)
+            else:
+                in_zone = (curr_high >= last_bear_ob_low and
+                           curr_close <= last_bear_ob_high)
+            if in_zone:
+                bear_ob_active[i] = True
+                bear_ob_high[i] = last_bear_ob_high
+                bear_ob_low[i] = last_bear_ob_low
+
+        # ── Invalidation ──────────────────────────────────────────
         if not np.isnan(last_bull_ob_low) and curr_close < last_bull_ob_low:
             last_bull_ob_high = np.nan
             last_bull_ob_low = np.nan
+            last_bull_ob_ce = np.nan
             last_bull_ob_age = 9999
-            
+
         if not np.isnan(last_bear_ob_high) and curr_close > last_bear_ob_high:
             last_bear_ob_high = np.nan
             last_bear_ob_low = np.nan
+            last_bear_ob_ce = np.nan
             last_bear_ob_age = 9999
-    
+
     return (bull_ob_active, bull_ob_high, bull_ob_low,
             bear_ob_active, bear_ob_high, bear_ob_low)
 
 
 class ICTStrategy(Strategy):
     """
-    Order Block specialist strategy.
-    
+    Order Block specialist strategy with CE (Consequent Encroachment) entry.
+
     Bullish OB setup:
     - Last bearish candle before strong bullish impulse (>= min_impulse_atr * ATR)
-    - Price retraces into OB body zone
-    - In NY Open killzone
+    - OB body >= min_ob_body_atr * ATR (filters tiny OBs)
+    - Price retraces to OB 50% level (CE)
+    - In killzone session
     - Above EMA200 (uptrend)
-    - Enter long, SL below OB low, TP at 2:1 RR
-    
+    - Enter long, SL below OB low, TP at rr_ratio:1
+
     Bearish OB setup (mirror image).
     """
 
     # ── Parameters ─────────────────────────────────────────────────
     impulse_bars      = 5      # bars to measure impulse after OB
-    min_impulse_atr   = 1.5    # min impulse size in ATR multiples
+    min_impulse_atr   = 2.0    # min impulse size in ATR multiples
     ob_validity_bars  = 40     # max bars OB remains valid
+    min_ob_body_atr   = 0.3    # min OB body size in ATR (filter tiny OBs)
     atr_period        = 14
     trend_period      = 200    # EMA for trend filter
-    rr_ratio          = 2.0    # reward-to-risk
-    atr_sl_mult       = 1.0    # SL = ATR * mult below OB low
+    rr_ratio          = 2.5    # reward-to-risk (slightly higher)
+    atr_sl_mult       = 0.5    # SL buffer below OB low
     session           = "ny_open"
+    use_ce_entry      = 1      # 1 = enter at CE (50%), 0 = enter at OB high
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -214,14 +232,16 @@ class ICTStrategy(Strategy):
         self.trend_ema = self.I(compute_ema, self.data.Close, self.trend_period,
                                 name="TrendEMA", overlay=True)
 
-        # Detect OBs — returns 6 arrays
+        _atr = compute_atr(self.data.High, self.data.Low, self.data.Close, self.atr_period)
         (bull_active, bull_hi, bull_lo,
          bear_active, bear_hi, bear_lo) = detect_order_blocks(
             self.data.Open, self.data.High, self.data.Low, self.data.Close,
-            compute_atr(self.data.High, self.data.Low, self.data.Close, self.atr_period),
+            _atr,
             impulse_bars=self.impulse_bars,
             min_impulse_atr=self.min_impulse_atr,
             ob_validity_bars=self.ob_validity_bars,
+            min_ob_body_atr=self.min_ob_body_atr,
+            use_ce_entry=bool(self.use_ce_entry),
         )
 
         self.bull_ob_active = self.I(lambda x: x, bull_active,
@@ -256,11 +276,9 @@ class ICTStrategy(Strategy):
             ob_low  = self.bull_ob_low[-1]
             ob_high = self.bull_ob_high[-1]
             if ob_low > 0 and ob_high > ob_low:
-                # Enter at current price (inside OB)
-                # SL: below OB low by small buffer
                 sl = ob_low - atr * self.atr_sl_mult
                 tp = price + (price - sl) * self.rr_ratio
-                if sl > 0 and tp > price:
+                if sl > 0 and tp > price and sl < price:
                     self.buy(sl=sl, tp=tp)
 
         # ── SHORT: Bearish OB retracement ────────────────────────────
@@ -268,7 +286,6 @@ class ICTStrategy(Strategy):
             ob_low  = self.bear_ob_low[-1]
             ob_high = self.bear_ob_high[-1]
             if ob_high > 0 and ob_high > ob_low:
-                # Enter at current price (inside OB)
                 sl = ob_high + atr * self.atr_sl_mult
                 tp = price - (sl - price) * self.rr_ratio
                 if sl > price and tp > 0:
