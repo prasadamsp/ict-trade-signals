@@ -73,3 +73,5 @@ f2cc118	BTC	-1.093170	5.4880	45.0000	40	0.6263	-5.4504	ok	1. **What's worked**: 
 204bf8a	BTC	-1.029383	8.2770	30.9524	42	0.6545	-7.0686	ok	1. **What's worked**: QQQ Sharpe 1.217 with 21 trades is excellent and stable — the OB strategy with NY open session, EM
 e5b796b	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	Looking at the results: [discard]
 e5b796b	BTC	0.000000	0.0000	0.0000	15	0.0000	0.0000	insufficient_trades	Looking at the results: [discard]
+a71cf4b	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	1. **What's worked**: QQQ Sharpe 1.217 with 21 trades is locked in. BTC consistently gets insufficient trades or negativ
+a71cf4b	BTC	-1.344730	9.0709	38.8889	54	0.5714	-9.0709	ok	1. **What's worked**: QQQ Sharpe 1.217 with 21 trades is locked in. BTC consistently gets insufficient trades or negativ
