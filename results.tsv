@@ -11,3 +11,5 @@ a3ae21e	BTC	-0.490440	24.9864	36.6762	349	0.9147	-17.4802	ok	baseline
 7846f45	BTC	-0.824431	21.9569	31.5789	76	0.8387	-13.4178	ok	1. **What's happening**: Win rate is ~35-38%, which means we're losing more often than winning. With 2:1 RR, we need >33
 1933216	QQQ	-1.524157	26.8715	26.1364	88	0.6494	-21.6079	ok	Looking at the results: baseline is losing money with ~35% win rate. The FVG signals are likely firing too often and in 
 1933216	BTC	-0.233906	40.8634	39.1437	327	0.9698	-7.0885	ok	Looking at the results: baseline is losing money with ~35% win rate. The FVG signals are likely firing too often and in 
+3803688	QQQ	-2.118680	22.3387	29.6703	91	0.5315	-21.3445	ok	1. **What hasn't worked**: All strategies are losing money with win rates of 25-39%. The FVG signals are firing too freq
+3803688	BTC	-2.151937	24.5582	35.4651	172	0.6400	-21.9346	ok	1. **What hasn't worked**: All strategies are losing money with win rates of 25-39%. The FVG signals are firing too freq
