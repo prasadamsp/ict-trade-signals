@@ -10,6 +10,13 @@ What you CANNOT do:
   - Add new package dependencies not in pyproject.toml
   - Use future data (.shift(-N) with negative N is look-ahead bias)
 
+CRITICAL: Session masks must be precomputed from self.data.df.index in init().
+Passing self.data.Close to a function will give a numpy array with no DatetimeIndex.
+Always use the pattern:
+    idx = self.data.df.index
+    mask = make_session_mask(idx, "ny_open")
+    self.in_session = self.I(lambda x: x, mask, name="Session")
+
 The goal: maximize Sharpe ratio across QQQ and BTC.
 Run:  python strategy.py
 """
@@ -21,19 +28,64 @@ import numpy as np
 import pandas as pd
 from backtesting import Strategy
 
-from market import evaluate, killzone_mask, market_structure, print_metrics
+from market import evaluate, print_metrics
+
+# ============================================================
+# SESSION MASK UTILITY
+# Must be called with a DatetimeIndex (self.data.df.index), NOT a Close array.
+# ============================================================
+
+def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> np.ndarray:
+    """
+    Build a boolean session mask from a DatetimeIndex (US/Eastern).
+
+    CORRECT usage in init():
+        idx = self.data.df.index
+        ny_mask = make_session_mask(idx, "ny_open")
+        self.in_session = self.I(lambda x: x, ny_mask, name="Session")
+
+    session options:
+      ny_open       — 9:30 AM – 11:30 AM ET  (primary for QQQ)
+      london        — 2:00 AM – 5:00 AM ET   (good for BTC)
+      asian         — 8:00 PM – 1:00 AM ET   (BTC overnight)
+      ny_close      — 3:00 PM – 4:00 PM ET
+      all_sessions  — all of the above combined
+    """
+    t = df_index.hour + df_index.minute / 60.0
+
+    if session == "ny_open":
+        mask = (t >= 9.5)  & (t < 11.5)
+    elif session == "london":
+        mask = (t >= 2.0)  & (t < 5.0)
+    elif session == "asian":
+        mask = (t >= 20.0) | (t < 1.0)
+    elif session == "ny_close":
+        mask = (t >= 15.0) & (t < 16.0)
+    elif session == "all_sessions":
+        mask = (
+            ((t >= 9.5)  & (t < 11.5)) |   # NY Open
+            ((t >= 2.0)  & (t < 5.0))  |   # London
+            ((t >= 20.0) | (t < 1.0))  |   # Asian
+            ((t >= 15.0) & (t < 16.0))     # NY Close
+        )
+    else:
+        mask = np.ones(len(df_index), dtype=bool)
+
+    return np.array(mask, dtype=bool)
+
 
 # ============================================================
 # ICT SIGNAL FUNCTIONS
-# All functions take numpy arrays and return numpy boolean arrays.
-# Must use only past/current data (no negative shifts).
+# All take numpy arrays, return numpy boolean arrays.
+# Use only past data — no negative shifts. ✓
 # ============================================================
 
 def detect_bullish_fvg(high: np.ndarray, low: np.ndarray,
                         threshold: float = 0.002) -> np.ndarray:
     """
-    Bullish FVG: current low > 2 bars ago high (gap left unfilled).
-    Safe: only uses past data via shift(2). ✓
+    Bullish FVG: current low > 2 bars ago high.
+    Three-candle gap — price left an imbalance zone below.
+    Safe: shift(2) looks backward. ✓
     """
     h = pd.Series(high)
     l = pd.Series(low)
@@ -45,7 +97,8 @@ def detect_bearish_fvg(high: np.ndarray, low: np.ndarray,
                         threshold: float = 0.002) -> np.ndarray:
     """
     Bearish FVG: 2 bars ago low > current high.
-    Safe: only uses past data. ✓
+    Imbalance zone left above price.
+    Safe: shift(2) looks backward. ✓
     """
     h = pd.Series(high)
     l = pd.Series(low)
@@ -53,28 +106,20 @@ def detect_bearish_fvg(high: np.ndarray, low: np.ndarray,
     return ((gap_pct > 0) & (gap_pct >= threshold)).fillna(False).values
 
 
-def recent_bullish_fvg(high: np.ndarray, low: np.ndarray,
-                        threshold: float = 0.002, window: int = 5) -> np.ndarray:
+def recent_signal(signal: np.ndarray, window: int = 5) -> np.ndarray:
     """
-    True if a bullish FVG occurred within the last `window` bars.
-    Allows entry on the bars AFTER the FVG forms — more realistic. ✓
+    True if signal was True in any of the last `window` bars.
+    Allows entry a few bars after the signal fires — more realistic.
     """
-    signal = detect_bullish_fvg(high, low, threshold)
-    return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
-
-
-def recent_bearish_fvg(high: np.ndarray, low: np.ndarray,
-                        threshold: float = 0.002, window: int = 5) -> np.ndarray:
-    """True if a bearish FVG occurred within the last `window` bars."""
-    signal = detect_bearish_fvg(high, low, threshold)
     return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
 
 
 def detect_ssl_sweep(low: np.ndarray, close: np.ndarray,
                      lookback: int = 20) -> np.ndarray:
     """
-    Sell-side liquidity sweep: current low breaks prior N-bar low
-    but closes ABOVE it (stop hunt then reversal).
+    Sell-side liquidity sweep:
+    Low breaks N-bar prior low but closes ABOVE it.
+    → Smart money swept sell stops, now likely reversing UP.
     Long signal. ✓
     """
     l = pd.Series(low)
@@ -86,8 +131,9 @@ def detect_ssl_sweep(low: np.ndarray, close: np.ndarray,
 def detect_bsl_sweep(high: np.ndarray, close: np.ndarray,
                      lookback: int = 20) -> np.ndarray:
     """
-    Buy-side liquidity sweep: current high breaks prior N-bar high
-    but closes BELOW it (stop hunt then reversal).
+    Buy-side liquidity sweep:
+    High breaks N-bar prior high but closes BELOW it.
+    → Smart money swept buy stops, now likely reversing DOWN.
     Short signal. ✓
     """
     h = pd.Series(high)
@@ -98,7 +144,7 @@ def detect_bsl_sweep(high: np.ndarray, close: np.ndarray,
 
 def compute_atr(high: np.ndarray, low: np.ndarray,
                 close: np.ndarray, period: int) -> np.ndarray:
-    """ATR — no look-ahead. ✓"""
+    """Average True Range. No look-ahead. ✓"""
     h = pd.Series(high)
     l = pd.Series(low)
     c = pd.Series(close)
@@ -106,42 +152,19 @@ def compute_atr(high: np.ndarray, low: np.ndarray,
     return tr.ewm(span=period, adjust=False).mean().fillna(0).values
 
 
-def compute_session_mask(close: np.ndarray, session: str = "ny_open") -> np.ndarray:
-    """
-    Compute session mask from the Close series index (DatetimeIndex in US/Eastern).
-    Avoids zero-arg lambda issues in backtesting.py. ✓
+def compute_ema(close: np.ndarray, period: int) -> np.ndarray:
+    """Exponential moving average. No look-ahead. ✓"""
+    return pd.Series(close).ewm(span=period, adjust=False).mean().fillna(0).values
 
-    session options: ny_open, london, asian, ny_close, all_sessions
-    """
-    idx = pd.Series(close).index
-    if hasattr(idx, 'hour'):
-        h = idx.hour
-        m = idx.minute
-    else:
-        # Fallback: all True
-        return np.ones(len(close), dtype=bool)
 
-    t = h + m / 60.0  # decimal hour
-
-    if session == "ny_open":
-        mask = (t >= 9.5) & (t < 11.5)        # 9:30 AM – 11:30 AM
-    elif session == "london":
-        mask = (t >= 2.0) & (t < 5.0)         # 2:00 AM – 5:00 AM
-    elif session == "asian":
-        mask = (t >= 20.0) | (t < 1.0)        # 8:00 PM – 1:00 AM
-    elif session == "ny_close":
-        mask = (t >= 15.0) & (t < 16.0)       # 3:00 PM – 4:00 PM
-    elif session == "all_sessions":
-        mask = (
-            ((t >= 9.5) & (t < 11.5)) |       # NY Open
-            ((t >= 2.0) & (t < 5.0))  |       # London
-            ((t >= 20.0) | (t < 1.0)) |       # Asian
-            ((t >= 15.0) & (t < 16.0))        # NY Close
-        )
-    else:
-        mask = np.ones(len(close), dtype=bool)
-
-    return np.array(mask, dtype=bool)
+def compute_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
+    """RSI oscillator. No look-ahead. ✓"""
+    c = pd.Series(close)
+    delta = c.diff()
+    gain = delta.clip(lower=0).ewm(span=period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(span=period, adjust=False).mean()
+    rs = gain / (loss + 1e-10)
+    return (100 - 100 / (1 + rs)).fillna(50).values
 
 
 # ============================================================
@@ -150,80 +173,62 @@ def compute_session_mask(close: np.ndarray, session: str = "ny_open") -> np.ndar
 
 class ICTStrategy(Strategy):
     """
-    Baseline ICT strategy v2: FVG at killzone with EMA trend filter.
+    Baseline ICT strategy: FVG + liquidity sweep at NY Open killzone.
 
-    Logic:
-      Long:  recent bullish FVG (last 5 bars) + NY Open killzone + uptrend
-      Short: recent bearish FVG (last 5 bars) + NY Open killzone + downtrend
-
-    The "recent FVG" window allows entry a few bars after the FVG forms,
-    which is more realistic than requiring FVG and killzone at the exact same bar.
+    Long:  recent bullish FVG (within fvg_window bars) +
+           in NY Open killzone + price above EMA trend
+    Short: recent bearish FVG + NY Open killzone + price below EMA trend
 
     Stop loss:  1.5 × ATR
     Take profit: 2.0:1 RR
+
+    The NY Open killzone (9:30–11:30 AM ET) is correctly computed from
+    the DataFrame DatetimeIndex in init() — NOT from the Close numpy array.
     """
 
-    # ── Tunable parameters ────────────────────────────────────────────
-    fvg_threshold = 0.001   # min FVG size as fraction of price
-    fvg_window    = 5       # bars to look back for a recent FVG
+    # ── Tunable parameters (agent modifies these) ─────────────────────
+    fvg_threshold = 0.001   # min FVG gap size as fraction of price
+    fvg_window    = 5       # bars after FVG to allow entry
     liq_lookback  = 20      # bars for liquidity sweep detection
-    atr_period    = 14      # ATR period
-    rr_ratio      = 2.0     # reward-to-risk
-    atr_sl_mult   = 1.5     # ATR multiplier for SL distance
-    trend_fast    = 20      # fast EMA for trend
-    trend_slow    = 50      # slow EMA for trend
+    atr_period    = 14      # ATR smoothing period
+    rr_ratio      = 2.0     # reward-to-risk ratio
+    atr_sl_mult   = 1.5     # stop loss = ATR × this
+    trend_period  = 50      # EMA period for trend filter
+    session       = "ny_open"  # killzone: ny_open, london, asian, all_sessions
     # ─────────────────────────────────────────────────────────────────
 
     def init(self):
-        # ── FVG signals (with recency window) ────────────────────────
-        self.bull_fvg = self.I(
-            recent_bullish_fvg,
-            self.data.High, self.data.Low,
-            self.fvg_threshold, self.fvg_window,
-            name="Bull FVG", overlay=False,
-        )
-        self.bear_fvg = self.I(
-            recent_bearish_fvg,
-            self.data.High, self.data.Low,
-            self.fvg_threshold, self.fvg_window,
-            name="Bear FVG", overlay=False,
-        )
+        # ── Session mask (CORRECT pattern: use df.index, not Close array) ──
+        idx = self.data.df.index
+        _session_mask = make_session_mask(idx, self.session)
+        self.in_session = self.I(lambda x: x, _session_mask,
+                                 name="Session", overlay=False)
+
+        # ── FVG signals with recency window ───────────────────────────
+        _bull_fvg_raw = detect_bullish_fvg(self.data.High, self.data.Low, self.fvg_threshold)
+        _bear_fvg_raw = detect_bearish_fvg(self.data.High, self.data.Low, self.fvg_threshold)
+
+        self.bull_fvg = self.I(lambda x: x, recent_signal(_bull_fvg_raw, self.fvg_window),
+                               name="Bull FVG", overlay=False)
+        self.bear_fvg = self.I(lambda x: x, recent_signal(_bear_fvg_raw, self.fvg_window),
+                               name="Bear FVG", overlay=False)
 
         # ── Liquidity sweeps ─────────────────────────────────────────
-        self.ssl = self.I(
-            detect_ssl_sweep,
-            self.data.Low, self.data.Close, self.liq_lookback,
-            name="SSL Sweep", overlay=False,
-        )
-        self.bsl = self.I(
-            detect_bsl_sweep,
-            self.data.High, self.data.Close, self.liq_lookback,
-            name="BSL Sweep", overlay=False,
-        )
+        self.ssl = self.I(detect_ssl_sweep,
+                          self.data.Low, self.data.Close, self.liq_lookback,
+                          name="SSL", overlay=False)
+        self.bsl = self.I(detect_bsl_sweep,
+                          self.data.High, self.data.Close, self.liq_lookback,
+                          name="BSL", overlay=False)
 
-        # ── Session mask — pass Close so the DatetimeIndex is available ──
-        self.in_session = self.I(
-            compute_session_mask,
-            self.data.Close, "ny_open",
-            name="Session", overlay=False,
-        )
-
-        # ── Trend: EMA crossover ─────────────────────────────────────
-        close_s = pd.Series(self.data.Close)
-        fast_ema = close_s.ewm(span=self.trend_fast, adjust=False).mean().values
-        slow_ema = close_s.ewm(span=self.trend_slow, adjust=False).mean().values
-
-        self.uptrend   = self.I(lambda f, s: (f > s).astype(float),
-                                fast_ema, slow_ema, name="Uptrend", overlay=False)
-        self.downtrend = self.I(lambda f, s: (f < s).astype(float),
-                                fast_ema, slow_ema, name="Downtrend", overlay=False)
+        # ── Trend filter ─────────────────────────────────────────────
+        self.trend_ema = self.I(compute_ema, self.data.Close, self.trend_period,
+                                name="Trend EMA", overlay=True)
 
         # ── ATR ──────────────────────────────────────────────────────
-        self.atr = self.I(
-            compute_atr,
-            self.data.High, self.data.Low, self.data.Close, self.atr_period,
-            name="ATR", overlay=False,
-        )
+        self.atr = self.I(compute_atr,
+                          self.data.High, self.data.Low, self.data.Close, self.atr_period,
+                          name="ATR", overlay=False)
 
     def next(self):
         if self.position:
@@ -233,19 +238,21 @@ class ICTStrategy(Strategy):
         if atr <= 0:
             return
 
-        price     = self.data.Close[-1]
-        in_sess   = self.in_session[-1]
-        sl_dist   = atr * self.atr_sl_mult
+        price    = self.data.Close[-1]
+        in_sess  = self.in_session[-1]
+        sl_dist  = atr * self.atr_sl_mult
+        above_ma = price > self.trend_ema[-1]
+        below_ma = price < self.trend_ema[-1]
 
-        # ── LONG: recent bullish FVG + session + uptrend ─────────────
-        if self.bull_fvg[-1] and in_sess and self.uptrend[-1]:
+        # ── LONG: bullish FVG + session + uptrend ────────────────────
+        if self.bull_fvg[-1] and in_sess and above_ma:
             sl = price - sl_dist
             tp = price + sl_dist * self.rr_ratio
             if sl > 0 and tp > price:
                 self.buy(sl=sl, tp=tp)
 
-        # ── SHORT: recent bearish FVG + session + downtrend ──────────
-        elif self.bear_fvg[-1] and in_sess and self.downtrend[-1]:
+        # ── SHORT: bearish FVG + session + downtrend ─────────────────
+        elif self.bear_fvg[-1] and in_sess and below_ma:
             sl = price + sl_dist
             tp = price - sl_dist * self.rr_ratio
             if sl > price and tp > 0:

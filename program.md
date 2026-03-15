@@ -86,6 +86,32 @@ These are the core building blocks — use, combine, and refine them.
 
 ---
 
+## CRITICAL: Session Mask Pattern
+
+When computing session/killzone masks in `init()`, you MUST use the DataFrame index,
+NOT the Close array. `self.data.Close` passed to `self.I()` is a numpy array with no
+DatetimeIndex — accessing `.hour` on it will silently return all-True (broken).
+
+**CORRECT pattern (always use this):**
+```python
+def init(self):
+    idx = self.data.df.index                          # DatetimeIndex in US/Eastern
+    _mask = make_session_mask(idx, "ny_open")         # compute from index
+    self.in_session = self.I(lambda x: x, _mask,     # pass via identity lambda
+                             name="Session", overlay=False)
+```
+
+**WRONG pattern (DO NOT USE):**
+```python
+self.in_session = self.I(compute_session_mask, self.data.Close, "ny_open")  # BROKEN
+self.in_session = self.I(lambda: session_fn(self.data.df), ...)              # BROKEN
+```
+
+The same pattern applies for all precomputed arrays — compute them first in init()
+from `self.data.df`, then pass via `self.I(lambda x: x, precomputed_array)`.
+
+---
+
 ## Experimentation Rules
 
 **What you CAN modify:** Everything in `strategy.py`.
