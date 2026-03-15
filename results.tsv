@@ -89,3 +89,5 @@ a71cf4b	BTC	-1.344730	9.0709	38.8889	54	0.5714	-9.0709	ok	1. **What's worked**: 
 8259b6b	BTC	-0.100035	6.5615	38.2979	47	0.9568	-1.1429	ok	baseline
 7834e77	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	The current strategy has shown excellent results for QQQ with a Sharpe ratio of 1.217, but it has been struggling to ach
 7834e77	BTC	-0.632473	11.1655	26.8293	41	0.6708	-7.9237	ok	The current strategy has shown excellent results for QQQ with a Sharpe ratio of 1.217, but it has been struggling to ach
+b4432f8	QQQ	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	To improve BTC performance without compromising QQQ's excellent Sharpe ratio of 1.217, we should consider adjusting para
+b4432f8	BTC	0.000000	0.0000	0.0000	0	0.0000	0.0000	crash	To improve BTC performance without compromising QQQ's excellent Sharpe ratio of 1.217, we should consider adjusting para
