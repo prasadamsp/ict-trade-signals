@@ -39,7 +39,7 @@ load_dotenv()
 MODEL       = "claude-sonnet-4-6"
 MAX_TOKENS  = 8096
 MIN_SHARPE_IMPROVEMENT = 0.01   # must improve by at least this to "keep"
-LOCKFILE    = Path(".run.lock")
+LOCKFILE    = None  # set per-tag in run_research_loop
 
 # ============================================================
 # GIT UTILITIES
@@ -297,18 +297,19 @@ def run_research_loop(
 ) -> None:
     """The main autonomous research loop."""
 
-    # ── Prevent concurrent runs ──────────────────────────────────────
-    if LOCKFILE.exists():
-        print(f"[orchestrator] Lock file {LOCKFILE} exists — another run is active.")
-        print("  Delete .run.lock if you're sure no other run is active.")
+    # ── Prevent concurrent runs on same tag (branch-specific lock) ───
+    lockfile = Path(f".run.{tag}.lock")
+    if lockfile.exists():
+        print(f"[orchestrator] Lock file {lockfile} exists — another run is active for tag '{tag}'.")
+        print(f"  Delete {lockfile} if you're sure no other run is active.")
         sys.exit(1)
 
-    LOCKFILE.write_text(str(os.getpid()))
+    lockfile.write_text(str(os.getpid()))
 
     try:
         _research_loop(tag, instruments, agent_type, max_experiments)
     finally:
-        LOCKFILE.unlink(missing_ok=True)
+        lockfile.unlink(missing_ok=True)
 
 
 def _research_loop(tag, instruments, agent_type, max_experiments):
@@ -324,6 +325,7 @@ def _research_loop(tag, instruments, agent_type, max_experiments):
         "ob":      "agents/ob/program.md",
         "fvg":     "agents/fvg/program.md",
         "entry":   "agents/entry/program.md",
+        "btc":     "agents/btc/program.md",
     }
     program_file = Path(program_map.get(agent_type, "program.md"))
     if not program_file.exists():
@@ -497,7 +499,7 @@ if __name__ == "__main__":
                         choices=["QQQ", "BTC"],
                         help="Which instruments to backtest. Default: QQQ BTC")
     parser.add_argument("--agent",       type=str,   default="general",
-                        choices=["general", "ob", "fvg", "entry"],
+                        choices=["general", "ob", "fvg", "entry", "btc"],
                         help="Which specialist agent program to use. Default: general")
     parser.add_argument("--max-experiments", type=int, default=None,
                         help="Stop after N experiments (default: run forever)")

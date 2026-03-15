@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ICT Trade Signals — Execution Dashboard</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0d1117; --card: #161b22; --border: #30363d;
+    --text: #c9d1d9; --muted: #8b949e;
+    --green: #3fb950; --yellow: #d29922; --red: #f85149;
+    --blue: #58a6ff; --purple: #bc8cff; --orange: #ffa657;
+    --font: 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Cascadia Code', 'Consolas', monospace;
+  }
+  body { font-family: var(--font); background: var(--bg); color: var(--text);
+         padding: 16px; min-height: 100vh; }
+
+  /* ── Header ── */
+  .header { display: flex; align-items: center; justify-content: space-between;
+             margin-bottom: 16px; flex-wrap: wrap; gap: 8px; }
+  .header h1 { font-size: 1.25rem; color: var(--blue); }
+  .header .subtitle { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+  .refresh-btn { background: var(--border); border: 1px solid var(--muted); color: var(--text);
+                 padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; }
+  .refresh-btn:hover { background: #21262d; }
+
+  /* ── Status bar ── */
+  .status-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+                background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+                margin-bottom: 16px; font-size: 0.82rem; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+           animation: pulse 2s infinite; flex-shrink: 0; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.25} }
+  .status-time { margin-left: auto; color: var(--muted); }
+
+  /* ── Session countdown ── */
+  .session-bar { text-align: center; padding: 10px; border-radius: 8px;
+                 background: var(--card); border: 1px solid var(--border);
+                 margin-bottom: 16px; font-size: 0.9rem; }
+  .session-bar.active { border-color: var(--green); background: #0d2818; }
+  .session-bar.soon   { border-color: var(--yellow); background: #1a150a; }
+  .session-label { font-weight: 600; }
+  .session-bar.active .session-label { color: var(--green); }
+  .session-bar.soon   .session-label { color: var(--yellow); }
+  .session-bar.closed .session-label { color: var(--muted); }
+  #countdown { font-size: 1.5rem; font-family: var(--mono); font-weight: 700;
+               letter-spacing: 2px; margin-top: 2px; }
+
+  /* ── Main grid ── */
+  .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+               margin-bottom: 16px; }
+  @media(max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
+
+  /* ── Instrument card ── */
+  .instrument-card { background: var(--card); border: 1px solid var(--border);
+                     border-radius: 10px; overflow: hidden; }
+  .inst-header { padding: 12px 16px; display: flex; align-items: center;
+                 justify-content: space-between; border-bottom: 1px solid var(--border); }
+  .inst-title { font-size: 1rem; font-weight: 700; }
+  .inst-price { font-family: var(--mono); font-size: 1.1rem; font-weight: 700; }
+  .trend-badge { padding: 3px 10px; border-radius: 12px; font-size: 0.75rem;
+                 font-weight: 600; }
+  .trend-bull { background: #0d2818; color: var(--green); border: 1px solid var(--green); }
+  .trend-bear { background: #2d0e0e; color: var(--red);   border: 1px solid var(--red); }
+
+  .inst-body { padding: 12px 16px; }
+  .metrics-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+                 margin-bottom: 12px; }
+  .metric-box { background: #0d1117; border: 1px solid var(--border); border-radius: 6px;
+                padding: 8px 10px; text-align: center; }
+  .metric-box .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase;
+                       letter-spacing: 0.5px; }
+  .metric-box .val { font-size: 1rem; font-weight: 700; font-family: var(--mono);
+                     margin-top: 2px; }
+
+  /* ── Trade Setup ── */
+  .setup-section { margin-top: 12px; }
+  .setup-title { font-size: 0.8rem; color: var(--muted); text-transform: uppercase;
+                 letter-spacing: 0.5px; margin-bottom: 8px; }
+  .setup-card { border-radius: 8px; padding: 12px; border: 1px solid; }
+  .setup-long  { background: #0a1f14; border-color: var(--green); }
+  .setup-short { background: #1f0a0a; border-color: var(--red); }
+  .setup-none  { background: #111; border-color: var(--border); color: var(--muted);
+                 text-align: center; padding: 16px; font-size: 0.85rem; }
+
+  .setup-dir { font-size: 1.1rem; font-weight: 700; margin-bottom: 8px; }
+  .setup-dir.long  { color: var(--green); }
+  .setup-dir.short { color: var(--red); }
+
+  .levels-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+                 margin: 8px 0; }
+  .level-box { background: rgba(0,0,0,0.3); border-radius: 6px; padding: 6px 8px;
+               text-align: center; }
+  .level-box .level-label { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+  .level-box .level-val { font-size: 0.9rem; font-weight: 700; font-family: var(--mono);
+                          margin-top: 2px; }
+  .level-entry { border: 1px solid var(--blue) !important; }
+  .level-sl     .level-val { color: var(--red); }
+  .level-tp     .level-val { color: var(--green); }
+  .level-entry  .level-val { color: var(--blue); }
+
+  .ob-info { font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
+  .ob-zone { font-family: var(--mono); color: var(--text); }
+
+  /* ── Checklist ── */
+  .checklist { margin-top: 10px; }
+  .check-item { display: flex; align-items: center; gap: 8px; padding: 4px 0;
+                font-size: 0.8rem; border-bottom: 1px solid #1a1f26; }
+  .check-item:last-child { border-bottom: none; }
+  .check-icon { width: 18px; height: 18px; border-radius: 50%; display: flex;
+                align-items: center; justify-content: center; font-size: 0.7rem;
+                font-weight: 700; flex-shrink: 0; }
+  .check-pass { background: #0d2818; color: var(--green); border: 1px solid var(--green); }
+  .check-fail { background: #2d0e0e; color: var(--red);   border: 1px solid var(--red); }
+  .check-warn { background: #1a150a; color: var(--yellow); border: 1px solid var(--yellow); }
+
+  .score-bar { margin-top: 10px; background: #111; border-radius: 20px; height: 6px; overflow: hidden; }
+  .score-fill { height: 100%; border-radius: 20px; transition: width 0.5s; }
+
+  /* ── Signal verdict ── */
+  .verdict { margin-top: 12px; padding: 10px 14px; border-radius: 8px;
+             font-weight: 700; font-size: 0.9rem; text-align: center; }
+  .verdict-go     { background: #0d2818; color: var(--green); border: 1px solid var(--green); }
+  .verdict-caution{ background: #1a150a; color: var(--yellow);border: 1px solid var(--yellow); }
+  .verdict-wait   { background: #2d0e0e; color: var(--red);   border: 1px solid var(--red); }
+  .verdict-none   { background: #111;   color: var(--muted);  border: 1px solid var(--border); }
+
+  /* ── NY Open candles mini-table ── */
+  .candles-section { margin-top: 14px; }
+  .candles-title { font-size: 0.78rem; color: var(--muted); text-transform: uppercase;
+                   letter-spacing: 0.5px; margin-bottom: 6px; }
+  table.candles { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+  table.candles th { color: var(--muted); text-align: right; padding: 3px 6px;
+                     border-bottom: 1px solid var(--border); font-weight: 500; }
+  table.candles th:first-child { text-align: left; }
+  table.candles td { padding: 3px 6px; border-bottom: 1px solid #1a1f26;
+                     text-align: right; font-family: var(--mono); }
+  table.candles td:first-child { text-align: left; color: var(--muted); font-family: var(--font); }
+  table.candles tr:last-child td { border-bottom: none; }
+  .candle-bull { color: var(--green); }
+  .candle-bear { color: var(--red); }
+
+  /* ── Backtest strip ── */
+  .backtest-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+                    margin-bottom: 16px; }
+  .bt-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+             padding: 12px 16px; }
+  .bt-card h3 { font-size: 0.8rem; color: var(--muted); text-transform: uppercase;
+                letter-spacing: 0.5px; margin-bottom: 10px; }
+  .bt-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .bt-m { display: flex; flex-direction: column; }
+  .bt-m .bm-label { font-size: 0.68rem; color: var(--muted); }
+  .bt-m .bm-val   { font-size: 0.95rem; font-weight: 700; font-family: var(--mono); }
+
+  .green  { color: var(--green); }
+  .yellow { color: var(--yellow); }
+  .red    { color: var(--red); }
+  .blue   { color: var(--blue); }
+  .muted  { color: var(--muted); }
+
+  /* ── Footer ── */
+  .footer { text-align: center; font-size: 0.72rem; color: var(--muted);
+            margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<div class="header">
+  <div>
+    <h1>⚡ ICT Trade Signals — Execution Dashboard</h1>
+    <div class="subtitle">QQQ (NAS100) + BTC/USD · OB Strategy · Sharpe 1.22 QQQ / 1.12 BTC (backtested Apr 2024–Dec 2025)</div>
+  </div>
+  <button class="refresh-btn" onclick="loadData()">↻ Refresh</button>
+</div>
+
+<!-- ── Status bar ── -->
+<div class="status-bar">
+  <div class="pulse" id="pulse-dot"></div>
+  <span id="status-text">Loading…</span>
+  <span class="status-time" id="status-time"></span>
+</div>
+
+<!-- ── NY Open countdown ── -->
+<div class="session-bar closed" id="session-bar">
+  <div class="session-label" id="session-label">NY OPEN KILLZONE</div>
+  <div id="countdown">--:--:--</div>
+  <div id="session-sub" style="font-size:0.75rem; color:var(--muted); margin-top:4px;">9:30 AM – 11:30 AM ET · High-probability entry window</div>
+</div>
+
+<!-- ── Backtest strip ── -->
+<div class="backtest-strip">
+  <div class="bt-card">
+    <h3>📈 QQQ Backtest (best strategy found)</h3>
+    <div class="bt-metrics">
+      <div class="bt-m"><span class="bm-label">Sharpe</span><span class="bm-val green" id="bt-qqq-sharpe">—</span></div>
+      <div class="bt-m"><span class="bm-label">Win Rate</span><span class="bm-val" id="bt-qqq-wr">—</span></div>
+      <div class="bt-m"><span class="bm-label">Max DD</span><span class="bm-val" id="bt-qqq-dd">—</span></div>
+      <div class="bt-m"><span class="bm-label">Trades</span><span class="bm-val" id="bt-qqq-tr">—</span></div>
+      <div class="bt-m"><span class="bm-label">Return</span><span class="bm-val" id="bt-qqq-ret">—</span></div>
+      <div class="bt-m"><span class="bm-label">Profit Factor</span><span class="bm-val" id="bt-qqq-pf">—</span></div>
+    </div>
+  </div>
+  <div class="bt-card">
+    <h3>₿ BTC Backtest (best strategy found)</h3>
+    <div class="bt-metrics">
+      <div class="bt-m"><span class="bm-label">Sharpe</span><span class="bm-val green" id="bt-btc-sharpe">—</span></div>
+      <div class="bt-m"><span class="bm-label">Win Rate</span><span class="bm-val" id="bt-btc-wr">—</span></div>
+      <div class="bt-m"><span class="bm-label">Max DD</span><span class="bm-val" id="bt-btc-dd">—</span></div>
+      <div class="bt-m"><span class="bm-label">Trades</span><span class="bm-val" id="bt-btc-tr">—</span></div>
+      <div class="bt-m"><span class="bm-label">Return</span><span class="bm-val" id="bt-btc-ret">—</span></div>
+      <div class="bt-m"><span class="bm-label">Profit Factor</span><span class="bm-val" id="bt-btc-pf">—</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Main instrument cards ── -->
+<div class="main-grid">
+  <div class="instrument-card" id="qqq-card">
+    <div class="inst-header">
+      <div>
+        <div class="inst-title">📈 QQQ / NAS100</div>
+        <div style="font-size:0.72rem; color:var(--muted);" id="qqq-lastbar">—</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="inst-price" id="qqq-price">—</div>
+        <div class="trend-badge" id="qqq-trend-badge">—</div>
+      </div>
+    </div>
+    <div class="inst-body">
+      <div class="metrics-row">
+        <div class="metric-box">
+          <div class="label">EMA 200</div>
+          <div class="val" id="qqq-ema">—</div>
+        </div>
+        <div class="metric-box">
+          <div class="label">ATR 14h</div>
+          <div class="val" id="qqq-atr">—</div>
+        </div>
+        <div class="metric-box">
+          <div class="label">RSI 14</div>
+          <div class="val" id="qqq-rsi">—</div>
+        </div>
+      </div>
+
+      <div class="setup-section">
+        <div class="setup-title">Active Trade Setup</div>
+        <div id="qqq-setup">
+          <div class="setup-none">Scanning…</div>
+        </div>
+      </div>
+
+      <div class="candles-section">
+        <div class="candles-title">NY Open 1H Candles (recent)</div>
+        <table class="candles">
+          <thead><tr><th>Time (ET)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>RSI</th></tr></thead>
+          <tbody id="qqq-candles"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="instrument-card" id="btc-card">
+    <div class="inst-header">
+      <div>
+        <div class="inst-title">₿ BTC/USD</div>
+        <div style="font-size:0.72rem; color:var(--muted);" id="btc-lastbar">—</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="inst-price" id="btc-price">—</div>
+        <div class="trend-badge" id="btc-trend-badge">—</div>
+      </div>
+    </div>
+    <div class="inst-body">
+      <div class="metrics-row">
+        <div class="metric-box">
+          <div class="label">EMA 50</div>
+          <div class="val" id="btc-ema">—</div>
+        </div>
+        <div class="metric-box">
+          <div class="label">ATR 14h</div>
+          <div class="val" id="btc-atr">—</div>
+        </div>
+        <div class="metric-box">
+          <div class="label">RSI 14</div>
+          <div class="val" id="btc-rsi">—</div>
+        </div>
+      </div>
+
+      <div class="setup-section">
+        <div class="setup-title">Active Trade Setup</div>
+        <div id="btc-setup">
+          <div class="setup-none">Scanning…</div>
+        </div>
+      </div>
+
+      <div class="candles-section">
+        <div class="candles-title">NY Open 1H Candles (recent)</div>
+        <table class="candles">
+          <thead><tr><th>Time (ET)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>RSI</th></tr></thead>
+          <tbody id="btc-candles"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Rules reminder ── -->
+<div style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px 16px; margin-bottom:16px;">
+  <div style="font-size:0.78rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">Algorithm Rules (all must be ✓ before entry)</div>
+  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px,1fr)); gap:8px; font-size:0.8rem;">
+    <div>⏰ <b>Killzone</b> — NY Open 9:30–11:30 AM ET only</div>
+    <div>📈 <b>Trend</b> — Price above EMA200 (QQQ) / EMA50 (BTC)</div>
+    <div>📊 <b>RSI</b> — Between 30–70 at entry time</div>
+    <div>🧱 <b>Order Block</b> — Last bearish (for longs) candle before impulse ≥ 1.5×ATR</div>
+    <div>🎯 <b>CE Entry</b> — Enter at 50% midpoint of OB body</div>
+    <div>📐 <b>SL</b> — QQQ: 0.5×ATR below OB low | BTC: 0.3×ATR below OB low</div>
+    <div>💰 <b>TP</b> — QQQ: RR 2.5:1 | BTC: RR 3.0:1</div>
+    <div>⏱ <b>OB Expiry</b> — QQQ: 60 bars max | BTC: 30 bars max</div>
+  </div>
+</div>
+
+<div class="footer">
+  Data via yfinance · Scanner runs every 5 min · Backtest: Apr 2024 – Dec 2025 (21 months, 1H bars)
+  · <span id="data-generated">—</span>
+</div>
+
+<script>
+// ── Session countdown ─────────────────────────────────────────────────────
+function updateCountdown() {
+  const now = new Date();
+  // ET offset: -4 for EDT (Mar-Nov), -5 for EST
+  const etOffset = -4;
+  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+  const et = new Date(utc + etOffset * 3600000);
+
+  const h = et.getHours(), m = et.getMinutes(), s = et.getSeconds();
+  const totalMinET = h * 60 + m;
+  const sessionStart = 9 * 60 + 30;   // 9:30
+  const sessionEnd   = 11 * 60 + 30;  // 11:30
+  const isWeekend = (et.getDay() === 0 || et.getDay() === 6);
+
+  const bar = document.getElementById('session-bar');
+  const label = document.getElementById('session-label');
+  const cd = document.getElementById('countdown');
+  const sub = document.getElementById('session-sub');
+
+  function fmt(n) { return String(n).padStart(2,'0'); }
+
+  if (isWeekend) {
+    bar.className = 'session-bar closed';
+    label.textContent = 'MARKET CLOSED — WEEKEND';
+    cd.textContent = 'Opens Mon 9:30 AM ET';
+    cd.style.fontSize = '1rem';
+    return;
+  }
+  cd.style.fontSize = '1.5rem';
+
+  if (totalMinET >= sessionStart && totalMinET < sessionEnd) {
+    // Active
+    bar.className = 'session-bar active';
+    label.textContent = '🟢 NY OPEN KILLZONE — ACTIVE';
+    const remaining = (sessionEnd - totalMinET) * 60 - s;
+    const rm = Math.floor(remaining / 60), rs = remaining % 60;
+    cd.textContent = `${fmt(rm)}:${fmt(rs)} remaining`;
+    sub.textContent = 'High-probability entry window is OPEN now';
+  } else if (totalMinET < sessionStart) {
+    // Before open
+    const until = (sessionStart - totalMinET) * 60 - s;
+    const uh = Math.floor(until / 3600), um = Math.floor((until % 3600) / 60), us = until % 60;
+    bar.className = 'session-bar soon';
+    label.textContent = '⏳ NY OPEN KILLZONE — OPENING SOON';
+    cd.textContent = `${fmt(uh)}:${fmt(um)}:${fmt(us)}`;
+    sub.textContent = 'Prepare your orders · Session opens at 9:30 AM ET';
+  } else {
+    // After session
+    bar.className = 'session-bar closed';
+    label.textContent = 'NY OPEN KILLZONE — CLOSED TODAY';
+    // Next day 9:30
+    const minsToNext = (24 * 60 - totalMinET + sessionStart) * 60 - s;
+    const nh = Math.floor(minsToNext / 3600), nm = Math.floor((minsToNext % 3600) / 60);
+    cd.textContent = `Next session in ${nh}h ${nm}m`;
+    sub.textContent = 'Next NY Open: tomorrow 9:30 AM ET';
+  }
+}
+setInterval(updateCountdown, 1000);
+updateCountdown();
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+function fmtPrice(v, isBtc) {
+  if (v === undefined || v === null) return '—';
+  return isBtc ? '$' + Math.round(v).toLocaleString()
+               : '$' + Number(v).toFixed(2);
+}
+function colorClass(v, good, warn) {
+  return v >= good ? 'green' : v >= warn ? 'yellow' : 'red';
+}
+function rsiColor(rsi) {
+  if (rsi < 30) return 'red';
+  if (rsi > 70) return 'yellow';
+  return 'green';
+}
+
+// ── Build setup HTML ─────────────────────────────────────────────────────────
+function buildSetupHtml(setup, isBtc) {
+  if (!setup) {
+    return `<div class="setup-none">No aligned OB in killzone right now.<br>
+      <span style="font-size:0.75rem;">Wait for price to enter OB zone during 9:30–11:30 AM ET</span></div>`;
+  }
+
+  const isLong = setup.direction === 'LONG';
+  const cardClass = isLong ? 'setup-long' : 'setup-short';
+  const dirClass  = isLong ? 'long' : 'short';
+  const dirEmoji  = isLong ? '▲ LONG' : '▼ SHORT';
+
+  const score = setup.score, max = setup.max_score;
+  const scoreRatio = score / max;
+  const fillColor = scoreRatio >= 0.85 ? '#3fb950' : scoreRatio >= 0.6 ? '#d29922' : '#f85149';
+
+  let verdict, verdictClass;
+  if (scoreRatio >= 0.85) { verdict = '✅ HIGH PROBABILITY — Execute at killzone open'; verdictClass = 'verdict-go'; }
+  else if (scoreRatio >= 0.6) { verdict = '⚠ CONDITIONAL — Wait for remaining conditions'; verdictClass = 'verdict-caution'; }
+  else { verdict = '❌ LOW PROBABILITY — Skip this setup'; verdictClass = 'verdict-wait'; }
+
+  const checklistHtml = Object.entries(setup.checklist).map(([label, pass]) => `
+    <div class="check-item">
+      <div class="check-icon ${pass ? 'check-pass' : 'check-fail'}">${pass ? '✓' : '✗'}</div>
+      <span>${label}</span>
+    </div>`).join('');
+
+  const entryNote = setup.price_in_zone
+    ? `<span style="color:var(--green);">● Price IS in OB zone now</span>`
+    : `<span style="color:var(--muted);">Wait for retrace to ${fmtPrice(setup.ob_ce, isBtc)}</span>`;
+
+  return `
+  <div class="setup-card ${cardClass}">
+    <div class="setup-dir ${dirClass}">${dirEmoji} — ${fmtPrice(setup.entry, isBtc)} target</div>
+    <div class="ob-info">OB formed ${setup.ob_date} · age ${setup.ob_age} bars · impulse ${setup.impulse_x_atr}×ATR</div>
+    <div class="ob-info" style="margin-top:3px;">OB zone: <span class="ob-zone">${fmtPrice(setup.ob_low, isBtc)} — ${fmtPrice(setup.ob_high, isBtc)}</span></div>
+    <div class="ob-info" style="margin-top:3px;">${entryNote}</div>
+
+    <div class="levels-grid" style="margin-top:10px;">
+      <div class="level-box level-entry">
+        <div class="level-label">CE Entry</div>
+        <div class="level-val">${fmtPrice(setup.entry, isBtc)}</div>
+      </div>
+      <div class="level-box level-sl">
+        <div class="level-label">Stop Loss</div>
+        <div class="level-val">${fmtPrice(setup.sl, isBtc)}</div>
+      </div>
+      <div class="level-box level-tp">
+        <div class="level-label">Take Profit</div>
+        <div class="level-val">${fmtPrice(setup.tp, isBtc)}</div>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:12px; font-size:0.75rem; color:var(--muted); margin:6px 0;">
+      <span>Risk: <b style="color:var(--red);">${fmtPrice(setup.risk, isBtc)}</b></span>
+      <span>Reward: <b style="color:var(--green);">${fmtPrice(setup.reward, isBtc)}</b></span>
+      <span>RR: <b style="color:var(--blue);">${setup.rr}:1</b></span>
+    </div>
+
+    <div class="checklist">${checklistHtml}</div>
+
+    <div style="margin-top:8px;">
+      <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:var(--muted); margin-bottom:4px;">
+        <span>Signal strength</span><span>${score}/${max} conditions met</span>
+      </div>
+      <div class="score-bar"><div class="score-fill" style="width:${Math.round(scoreRatio*100)}%; background:${fillColor};"></div></div>
+    </div>
+
+    <div class="verdict ${verdictClass}" style="margin-top:10px;">${verdict}</div>
+  </div>`;
+}
+
+// ── Render instrument ─────────────────────────────────────────────────────────
+function renderInstrument(data, prefix, isBtc) {
+  if (!data) return;
+
+  const price = data.price;
+  const trend = data.trend;
+
+  document.getElementById(`${prefix}-price`).textContent = fmtPrice(price, isBtc);
+  document.getElementById(`${prefix}-lastbar`).textContent = 'Last: ' + data.last_bar_time;
+  document.getElementById(`${prefix}-ema`).textContent = fmtPrice(data.ema, isBtc);
+  document.getElementById(`${prefix}-ema`).className = `val ${trend === 'BULLISH' ? 'green' : 'red'}`;
+
+  const rsiEl = document.getElementById(`${prefix}-rsi`);
+  rsiEl.textContent = data.rsi.toFixed(1);
+  rsiEl.className = `val ${rsiColor(data.rsi)}`;
+
+  document.getElementById(`${prefix}-atr`).textContent = fmtPrice(data.atr, isBtc);
+
+  const badge = document.getElementById(`${prefix}-trend-badge`);
+  badge.textContent = trend;
+  badge.className = `trend-badge ${trend === 'BULLISH' ? 'trend-bull' : 'trend-bear'}`;
+
+  document.getElementById(`${prefix}-setup`).innerHTML = buildSetupHtml(data.setup, isBtc);
+
+  // Candles table
+  const tbody = document.getElementById(`${prefix}-candles`);
+  tbody.innerHTML = '';
+  (data.ny_bars || []).forEach(bar => {
+    const cls = bar.bullish ? 'candle-bull' : 'candle-bear';
+    tbody.innerHTML += `<tr>
+      <td>${bar.time}</td>
+      <td class="${cls}">${fmtPrice(bar.open, isBtc)}</td>
+      <td>${fmtPrice(bar.high, isBtc)}</td>
+      <td>${fmtPrice(bar.low, isBtc)}</td>
+      <td class="${cls}">${fmtPrice(bar.close, isBtc)}</td>
+      <td class="${rsiColor(bar.rsi)}">${bar.rsi}</td>
+    </tr>`;
+  });
+}
+
+// ── Load data ─────────────────────────────────────────────────────────────────
+async function loadData() {
+  try {
+    const resp = await fetch('live_data.json?t=' + Date.now());
+    if (!resp.ok) throw new Error('live_data.json not found — run scanner.py first');
+    const d = await resp.json();
+
+    renderInstrument(d.qqq, 'qqq', false);
+    renderInstrument(d.btc, 'btc', true);
+
+    // Backtest strip
+    const bt = d.backtest || {};
+    if (bt.QQQ) {
+      document.getElementById('bt-qqq-sharpe').textContent = bt.QQQ.sharpe;
+      document.getElementById('bt-qqq-sharpe').className = `bm-val ${colorClass(bt.QQQ.sharpe, 1.5, 0.8)}`;
+      document.getElementById('bt-qqq-wr').textContent = bt.QQQ.win_rate + '%';
+      document.getElementById('bt-qqq-dd').textContent = bt.QQQ.max_dd + '%';
+      document.getElementById('bt-qqq-dd').className = `bm-val ${colorClass(-bt.QQQ.max_dd, -10, -20)}`;
+      document.getElementById('bt-qqq-tr').textContent = bt.QQQ.num_trades;
+      document.getElementById('bt-qqq-ret').textContent = bt.QQQ.return_pct + '%';
+      document.getElementById('bt-qqq-pf').textContent = bt.QQQ.profit_factor;
+    }
+    if (bt.BTC) {
+      document.getElementById('bt-btc-sharpe').textContent = bt.BTC.sharpe;
+      document.getElementById('bt-btc-sharpe').className = `bm-val ${colorClass(bt.BTC.sharpe, 1.5, 0.8)}`;
+      document.getElementById('bt-btc-wr').textContent = bt.BTC.win_rate + '%';
+      document.getElementById('bt-btc-dd').textContent = bt.BTC.max_dd + '%';
+      document.getElementById('bt-btc-tr').textContent = bt.BTC.num_trades;
+      document.getElementById('bt-btc-ret').textContent = bt.BTC.return_pct + '%';
+      document.getElementById('bt-btc-pf').textContent = bt.BTC.profit_factor;
+    }
+
+    document.getElementById('status-text').textContent =
+      `Data loaded · QQQ ${d.qqq?.trend || '—'} · BTC ${d.btc?.trend || '—'}`;
+    document.getElementById('status-time').textContent = 'Generated: ' + d.generated_at;
+    document.getElementById('data-generated').textContent = d.generated_at;
+    document.getElementById('pulse-dot').style.background = 'var(--green)';
+
+  } catch(e) {
+    document.getElementById('status-text').textContent = '⚠ ' + e.message;
+    document.getElementById('pulse-dot').style.background = 'var(--yellow)';
+  }
+}
+
+loadData();
+setInterval(loadData, 60000);  // reload every 60 seconds from file
+</script>
+</body>
+</html>

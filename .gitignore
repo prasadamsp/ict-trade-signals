@@ -11,3 +11,6 @@ dist/
 run_*.log
 *.png
 *.html.bak
+.run.*.lock
+dashboard/live_data.json
+.claude/
