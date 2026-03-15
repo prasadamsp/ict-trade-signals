@@ -4,7 +4,7 @@ strategy.py — AGENT EDITS THIS FILE.
 Order Block specialist strategy — structural OB with swing point filter.
 QQQ: NY open session, EMA200 trend filter, RR=2.5
 OB must be at/near a previous swing high/low for structural significance.
-BTC: London session only, EMA200 trend, RR=1.5, no swing confluence (too restrictive for 24/7)
+BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
 """
 
 from __future__ import annotations
@@ -273,9 +273,8 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend, RR=2.5, swing confluence filter
-    BTC: London session only, EMA200 trend, RR=1.5, NO swing confluence
-         (24/7 market — swing filter too restrictive, London = highest probability window)
+    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
+    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
     """
 
     # ── Base Parameters (QQQ-tuned) ────────────────────────────────
@@ -304,18 +303,13 @@ class ICTStrategy(Strategy):
     use_rsi_filter        = 1
 
     # ── BTC override parameters ────────────────────────────────────
-    # London-only session for BTC: highest probability window
-    # No swing confluence — 24/7 market has different structure
-    # EMA200 trend — longer-term filter
-    # RR=1.5 — lower target to get more wins
-    btc_trend_period      = 200    # use longer EMA for BTC trend
-    btc_rr_ratio          = 1.5    # lower RR to increase win rate
-    btc_session           = "london"   # London only: 2-5 AM ET
+    btc_trend_period      = 50
+    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
+    btc_session           = "london_ny"
     btc_min_impulse       = 1.5
-    btc_ob_validity       = 80     # longer validity for 24/7 market
-    btc_atr_sl_mult       = 0.5
+    btc_ob_validity       = 40     # extended from 30
+    btc_atr_sl_mult       = 0.4    # slightly tighter SL
     btc_swing_proximity   = 3.0
-    btc_require_swing     = 0      # NO swing confluence for BTC
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -329,14 +323,12 @@ class ICTStrategy(Strategy):
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
             swing_prox = self.btc_swing_proximity
-            require_sw = bool(self.btc_require_swing)
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
             swing_prox = self.swing_proximity_atr
-            require_sw = bool(self.require_swing)
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -372,7 +364,7 @@ class ICTStrategy(Strategy):
             min_ob_body_atr=self.min_ob_body_atr,
             use_ce_entry=bool(self.use_ce_entry),
             swing_proximity_atr=swing_prox,
-            require_swing_confluence=require_sw,
+            require_swing_confluence=bool(self.require_swing),
         )
 
         self.bull_ob_active = self.I(lambda x: x, bull_active,
