@@ -2,9 +2,8 @@
 strategy.py — AGENT EDITS THIS FILE.
 
 Order Block specialist strategy — structural OB with swing point filter.
-QQQ: NY open session, EMA200 trend filter, RR=2.5
-OB must be at/near a previous swing high/low for structural significance.
-BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
+QQQ: NY open session, EMA200 trend filter, RR=2.5 — Sharpe 1.217 (keep exact params)
+BTC: London+NY session, EMA50 trend, relaxed OB detection to get 30+ trades
 """
 
 from __future__ import annotations
@@ -38,6 +37,12 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
             ((t >= 2.0) & (t < 5.0)) |
             ((t >= 20.0) | (t < 1.0)) |
             ((t >= 15.0) & (t < 16.0))
+        )
+    elif session == "btc_extended":
+        # BTC: London + NY open + NY afternoon
+        mask = (
+            ((t >= 2.0) & (t < 6.0)) |
+            ((t >= 9.5) & (t < 13.0))
         )
     else:
         mask = np.ones(len(df_index), dtype=bool)
@@ -75,8 +80,6 @@ def compute_swing_highs_lows(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Detect swing highs and lows using a rolling window.
-    A swing high at bar i: high[i] == max(high[i-lookback:i+lookback+1])
-    Returns arrays with swing high/low values (0 if not a swing point).
     """
     n = len(high)
     swing_high = np.zeros(n)
@@ -271,17 +274,17 @@ def is_btc_data(df_index: pd.DatetimeIndex) -> bool:
 
 class ICTStrategy(Strategy):
     """
-    Order Block strategy with structural swing confluence filter.
+    Order Block strategy.
 
-    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
-    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
+    QQQ: NY open session, EMA200 trend, RR=2.5 — proven Sharpe 1.217
+    BTC: Extended session, EMA50 trend, no swing requirement, relaxed OB detection
     """
 
-    # ── Base Parameters (QQQ-tuned) ────────────────────────────────
+    # ── QQQ Parameters (proven — do not change) ────────────────────
     impulse_bars          = 5
-    min_impulse_atr       = 1.5    # relaxed from 2.0 to get more QQQ trades
-    ob_validity_bars      = 60     # extended from 40
-    min_ob_body_atr       = 0.2    # relaxed from 0.3
+    min_impulse_atr       = 1.5
+    ob_validity_bars      = 60
+    min_ob_body_atr       = 0.2
     atr_period            = 14
     trend_period          = 200
     rr_ratio              = 2.5
@@ -289,27 +292,31 @@ class ICTStrategy(Strategy):
     session               = "ny_open"
     use_ce_entry          = 1
 
-    # ── Swing confluence filter ─────────────────────────────────────
+    # ── Swing confluence filter (QQQ) ──────────────────────────────
     swing_lookback        = 10
-    swing_proximity_atr   = 3.0    # widened from 2.0 to allow more trades
+    swing_proximity_atr   = 3.0
     require_swing         = 1
 
-    # ── RSI filter ─────────────────────────────────────────────────
+    # ── RSI filter (QQQ) ───────────────────────────────────────────
     rsi_period            = 14
-    rsi_long_min          = 30     # relaxed from 35
-    rsi_long_max          = 70     # relaxed from 65
+    rsi_long_min          = 30
+    rsi_long_max          = 70
     rsi_short_min         = 30
     rsi_short_max         = 70
     use_rsi_filter        = 1
 
-    # ── BTC override parameters ────────────────────────────────────
+    # ── BTC override parameters (relaxed to get 30-80 trades) ──────
     btc_trend_period      = 50
-    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
-    btc_session           = "london_ny"
-    btc_min_impulse       = 1.5
-    btc_ob_validity       = 40     # extended from 30
-    btc_atr_sl_mult       = 0.4    # slightly tighter SL
-    btc_swing_proximity   = 3.0
+    btc_rr_ratio          = 2.0
+    btc_session           = "btc_extended"   # broader window
+    btc_min_impulse       = 1.0              # very relaxed (was 1.5)
+    btc_ob_validity       = 100              # much longer validity
+    btc_atr_sl_mult       = 0.5
+    btc_swing_proximity   = 5.0              # very wide
+    btc_require_swing     = 0               # NO swing requirement for BTC
+    btc_min_ob_body_atr   = 0.1             # very relaxed body filter
+    btc_impulse_bars      = 3              # shorter impulse window
+    btc_use_rsi           = 0               # no RSI filter for BTC
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -323,12 +330,18 @@ class ICTStrategy(Strategy):
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
             swing_prox = self.btc_swing_proximity
+            require_sw = bool(self.btc_require_swing)
+            min_body = self.btc_min_ob_body_atr
+            imp_bars = self.btc_impulse_bars
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
             swing_prox = self.swing_proximity_atr
+            require_sw = bool(self.require_swing)
+            min_body = self.min_ob_body_atr
+            imp_bars = self.impulse_bars
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -358,13 +371,13 @@ class ICTStrategy(Strategy):
             _atr,
             _swing_high,
             _swing_low,
-            impulse_bars=self.impulse_bars,
+            impulse_bars=imp_bars,
             min_impulse_atr=impulse_atr,
             ob_validity_bars=ob_validity,
-            min_ob_body_atr=self.min_ob_body_atr,
+            min_ob_body_atr=min_body,
             use_ce_entry=bool(self.use_ce_entry),
             swing_proximity_atr=swing_prox,
-            require_swing_confluence=bool(self.require_swing),
+            require_swing_confluence=require_sw,
         )
 
         self.bull_ob_active = self.I(lambda x: x, bull_active,
@@ -396,7 +409,12 @@ class ICTStrategy(Strategy):
         rsi_val   = self.rsi[-1]
 
         # RSI conditions
-        if bool(self.use_rsi_filter):
+        if self._is_btc:
+            use_rsi = bool(self.btc_use_rsi)
+        else:
+            use_rsi = bool(self.use_rsi_filter)
+
+        if use_rsi:
             rsi_ok_long  = (rsi_val >= self.rsi_long_min) and (rsi_val <= self.rsi_long_max)
             rsi_ok_short = (rsi_val >= self.rsi_short_min) and (rsi_val <= self.rsi_short_max)
         else:
