@@ -17,3 +17,5 @@ bf44708	QQQ	-2.729186	46.6827	26.4249	193	0.5981	-43.9263	ok	1. **What hasn't wo
 bf44708	BTC	-1.755856	41.0780	28.2700	237	0.7445	-34.3309	ok	1. **What hasn't worked**: Every strategy so far loses money with win rates of 25-39%. FVG signals fire too frequently a
 c5d436f	QQQ	0.000000	0.0000	0.0000	2	0.0000	0.0000	insufficient_trades	Looking at the results, every strategy has been losing money with 25-39% win rates. The issue is clear: we're taking tra
 c5d436f	BTC	0.000000	0.0000	0.0000	6	0.0000	0.0000	insufficient_trades	Looking at the results, every strategy has been losing money with 25-39% win rates. The issue is clear: we're taking tra
+d71d3d1	QQQ	-0.709328	24.3891	37.1069	159	0.8647	-17.0031	ok	baseline
+d71d3d1	BTC	-0.758226	25.5646	38.0435	184	0.8979	-16.6542	ok	baseline
