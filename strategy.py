@@ -1,12 +1,10 @@
 """
 strategy.py — AGENT EDITS THIS FILE.
 
-Order Block specialist strategy with instrument-aware parameters:
-- QQQ: NY open session, EMA200 trend filter, RR=2.5
-- BTC: London+NY session, EMA50 trend filter, RR=1.5 (higher win rate)
-- Detect last bearish candle before strong N-bar bullish move (bullish OB)
-- Detect last bullish candle before strong N-bar bearish move (bearish OB)
-- Enter at OB 50% level (Consequent Encroachment) for higher precision
+Order Block specialist strategy — structural OB with swing point filter.
+QQQ: NY open session, EMA200 trend filter, RR=2.5
+OB must be at/near a previous swing high/low for structural significance.
+Added RSI momentum filter to improve win rate.
 """
 
 from __future__ import annotations
@@ -60,17 +58,61 @@ def compute_ema(close: np.ndarray, period: int) -> np.ndarray:
     return pd.Series(close).ewm(span=period, adjust=False).mean().fillna(0).values
 
 
+def compute_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
+    c = pd.Series(close)
+    delta = c.diff()
+    gain = delta.clip(lower=0).ewm(span=period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(span=period, adjust=False).mean()
+    rs = gain / (loss + 1e-10)
+    rsi = 100 - (100 / (1 + rs))
+    return rsi.fillna(50).values
+
+
+def compute_swing_highs_lows(
+    high: np.ndarray,
+    low: np.ndarray,
+    lookback: int = 10,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Detect swing highs and lows using a rolling window.
+    A swing high at bar i: high[i] == max(high[i-lookback:i+lookback+1])
+    Returns arrays with swing high/low values (0 if not a swing point).
+    """
+    n = len(high)
+    swing_high = np.zeros(n)
+    swing_low = np.zeros(n)
+
+    h = pd.Series(high)
+    l = pd.Series(low)
+
+    # Use rolling max/min — only mark as swing if it's the peak in the window
+    roll_max = h.rolling(window=2 * lookback + 1, center=True, min_periods=lookback).max()
+    roll_min = l.rolling(window=2 * lookback + 1, center=True, min_periods=lookback).min()
+
+    swing_high_mask = (h == roll_max)
+    swing_low_mask = (l == roll_min)
+
+    swing_high[swing_high_mask.values] = high[swing_high_mask.values]
+    swing_low[swing_low_mask.values] = low[swing_low_mask.values]
+
+    return swing_high, swing_low
+
+
 def detect_order_blocks(
     open_: np.ndarray,
     high: np.ndarray,
     low: np.ndarray,
     close: np.ndarray,
     atr: np.ndarray,
+    swing_high: np.ndarray,
+    swing_low: np.ndarray,
     impulse_bars: int = 5,
     min_impulse_atr: float = 2.0,
     ob_validity_bars: int = 50,
     min_ob_body_atr: float = 0.3,
     use_ce_entry: bool = True,
+    swing_proximity_atr: float = 2.0,
+    require_swing_confluence: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     n = len(close)
     o = pd.Series(open_)
@@ -78,6 +120,8 @@ def detect_order_blocks(
     l = pd.Series(low)
     c = pd.Series(close)
     atr_s = pd.Series(atr)
+    sh = pd.Series(swing_high)
+    sl_arr = pd.Series(swing_low)
 
     bull_ob_high = np.zeros(n)
     bull_ob_low = np.zeros(n)
@@ -91,38 +135,81 @@ def detect_order_blocks(
     last_bull_ob_low = np.nan
     last_bull_ob_ce = np.nan
     last_bull_ob_age = 9999
+    last_bull_ob_structural = False
 
     last_bear_ob_high = np.nan
     last_bear_ob_low = np.nan
     last_bear_ob_ce = np.nan
     last_bear_ob_age = 9999
+    last_bear_ob_structural = False
+
+    # Keep track of recent swing highs/lows for confluence check
+    recent_swing_window = 50  # look back N bars for swing points
 
     for i in range(impulse_bars + 1, n):
         ob_idx = i - impulse_bars
+        curr_atr = atr_s.iloc[ob_idx]
+        if curr_atr <= 0:
+            continue
+
+        # Check if ob_idx is near a swing low (structural support for bullish OB)
+        # Check if ob_idx is near a swing high (structural resistance for bearish OB)
+        lookback_start = max(0, ob_idx - recent_swing_window)
 
         # Bullish OB: bearish candle at ob_idx
         if c.iloc[ob_idx] < o.iloc[ob_idx]:
             future_high = h.iloc[ob_idx + 1:i + 1].max()
             impulse_size = future_high - c.iloc[ob_idx]
             ob_body = o.iloc[ob_idx] - c.iloc[ob_idx]
-            if (impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx] and
-                    ob_body >= min_ob_body_atr * atr_s.iloc[ob_idx]):
-                last_bull_ob_high = o.iloc[ob_idx]
-                last_bull_ob_low = c.iloc[ob_idx]
-                last_bull_ob_ce = (last_bull_ob_high + last_bull_ob_low) / 2.0
-                last_bull_ob_age = 0
+            if (impulse_size >= min_impulse_atr * curr_atr and
+                    ob_body >= min_ob_body_atr * curr_atr):
+
+                # Check swing low confluence: is the OB near a recent swing low?
+                is_structural = True
+                if require_swing_confluence:
+                    ob_level = c.iloc[ob_idx]  # bottom of bearish OB body
+                    recent_swings = sl_arr.iloc[lookback_start:ob_idx + 1]
+                    nonzero_swings = recent_swings[recent_swings > 0]
+                    if len(nonzero_swings) > 0:
+                        # Check if any swing low is within proximity_atr of OB level
+                        distances = (ob_level - nonzero_swings).abs()
+                        is_structural = (distances <= swing_proximity_atr * curr_atr).any()
+                    else:
+                        is_structural = True  # no swings found, don't filter
+
+                if is_structural:
+                    last_bull_ob_high = o.iloc[ob_idx]
+                    last_bull_ob_low = c.iloc[ob_idx]
+                    last_bull_ob_ce = (last_bull_ob_high + last_bull_ob_low) / 2.0
+                    last_bull_ob_age = 0
+                    last_bull_ob_structural = True
 
         # Bearish OB: bullish candle at ob_idx
         if c.iloc[ob_idx] > o.iloc[ob_idx]:
             future_low = l.iloc[ob_idx + 1:i + 1].min()
             impulse_size = c.iloc[ob_idx] - future_low
             ob_body = c.iloc[ob_idx] - o.iloc[ob_idx]
-            if (impulse_size >= min_impulse_atr * atr_s.iloc[ob_idx] and
-                    ob_body >= min_ob_body_atr * atr_s.iloc[ob_idx]):
-                last_bear_ob_high = c.iloc[ob_idx]
-                last_bear_ob_low = o.iloc[ob_idx]
-                last_bear_ob_ce = (last_bear_ob_high + last_bear_ob_low) / 2.0
-                last_bear_ob_age = 0
+            if (impulse_size >= min_impulse_atr * curr_atr and
+                    ob_body >= min_ob_body_atr * curr_atr):
+
+                # Check swing high confluence
+                is_structural = True
+                if require_swing_confluence:
+                    ob_level = c.iloc[ob_idx]  # top of bullish OB body
+                    recent_swings = sh.iloc[lookback_start:ob_idx + 1]
+                    nonzero_swings = recent_swings[recent_swings > 0]
+                    if len(nonzero_swings) > 0:
+                        distances = (ob_level - nonzero_swings).abs()
+                        is_structural = (distances <= swing_proximity_atr * curr_atr).any()
+                    else:
+                        is_structural = True
+
+                if is_structural:
+                    last_bear_ob_high = c.iloc[ob_idx]
+                    last_bear_ob_low = o.iloc[ob_idx]
+                    last_bear_ob_ce = (last_bear_ob_high + last_bear_ob_low) / 2.0
+                    last_bear_ob_age = 0
+                    last_bear_ob_structural = True
 
         if last_bull_ob_age < 9999:
             last_bull_ob_age += 1
@@ -135,7 +222,7 @@ def detect_order_blocks(
 
         # Bullish OB active check
         if (not np.isnan(last_bull_ob_high) and
-                last_bull_ob_age < ob_validity_bars):
+                last_bull_ob_age < ob_validity_bars and last_bull_ob_structural):
             if use_ce_entry:
                 in_zone = (curr_low <= last_bull_ob_ce and
                            curr_close >= last_bull_ob_low)
@@ -149,7 +236,7 @@ def detect_order_blocks(
 
         # Bearish OB active check
         if (not np.isnan(last_bear_ob_high) and
-                last_bear_ob_age < ob_validity_bars):
+                last_bear_ob_age < ob_validity_bars and last_bear_ob_structural):
             if use_ce_entry:
                 in_zone = (curr_high >= last_bear_ob_ce and
                            curr_close <= last_bear_ob_high)
@@ -161,18 +248,20 @@ def detect_order_blocks(
                 bear_ob_high[i] = last_bear_ob_high
                 bear_ob_low[i] = last_bear_ob_low
 
-        # Invalidation
+        # Invalidation: price closes through OB
         if not np.isnan(last_bull_ob_low) and curr_close < last_bull_ob_low:
             last_bull_ob_high = np.nan
             last_bull_ob_low = np.nan
             last_bull_ob_ce = np.nan
             last_bull_ob_age = 9999
+            last_bull_ob_structural = False
 
         if not np.isnan(last_bear_ob_high) and curr_close > last_bear_ob_high:
             last_bear_ob_high = np.nan
             last_bear_ob_low = np.nan
             last_bear_ob_ce = np.nan
             last_bear_ob_age = 9999
+            last_bear_ob_structural = False
 
     return (bull_ob_active, bull_ob_high, bull_ob_low,
             bear_ob_active, bear_ob_high, bear_ob_low)
@@ -182,7 +271,6 @@ def is_btc_data(df_index: pd.DatetimeIndex) -> bool:
     """Detect if data is 24/7 (BTC) by checking weekend coverage."""
     if len(df_index) < 100:
         return False
-    # Check if there are bars on weekends (Saturday = 5, Sunday = 6)
     weekdays = df_index.dayofweek
     weekend_bars = ((weekdays == 5) | (weekdays == 6)).sum()
     return weekend_bars > len(df_index) * 0.1
@@ -190,31 +278,47 @@ def is_btc_data(df_index: pd.DatetimeIndex) -> bool:
 
 class ICTStrategy(Strategy):
     """
-    Order Block strategy with instrument-aware parameters.
+    Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend, RR=2.5 (proven to work)
-    BTC: London+NY session, EMA50 trend, RR=1.5 (higher win rate target)
+    Key insight: OBs at/near previous swing highs/lows are structurally significant.
+    QQQ: NY open session, EMA200 trend, RR=2.5
+    BTC: London+NY session, EMA50 trend, RR=1.5
+    Added RSI filter for momentum confirmation.
     """
 
     # ── Base Parameters (QQQ-tuned) ────────────────────────────────
-    impulse_bars      = 5
-    min_impulse_atr   = 2.0
-    ob_validity_bars  = 40
-    min_ob_body_atr   = 0.3
-    atr_period        = 14
-    trend_period      = 200
-    rr_ratio          = 2.5
-    atr_sl_mult       = 0.5
-    session           = "ny_open"
-    use_ce_entry      = 1
+    impulse_bars          = 5
+    min_impulse_atr       = 2.0
+    ob_validity_bars      = 40
+    min_ob_body_atr       = 0.3
+    atr_period            = 14
+    trend_period          = 200
+    rr_ratio              = 2.5
+    atr_sl_mult           = 0.5
+    session               = "ny_open"
+    use_ce_entry          = 1
+
+    # ── Swing confluence filter ─────────────────────────────────────
+    swing_lookback        = 10   # bars each side for swing detection
+    swing_proximity_atr   = 2.0  # OB within N ATR of swing point
+    require_swing         = 1    # 1=require swing confluence, 0=disable
+
+    # ── RSI filter ─────────────────────────────────────────────────
+    rsi_period            = 14
+    rsi_long_min          = 35   # don't buy if RSI < 35 (not yet recovering)
+    rsi_long_max          = 65   # don't buy if RSI > 65 (overbought)
+    rsi_short_min         = 35   # don't sell if RSI < 35 (oversold)
+    rsi_short_max         = 65   # don't sell if RSI > 65 (not yet declining)
+    use_rsi_filter        = 1
 
     # ── BTC override parameters ────────────────────────────────────
-    btc_trend_period  = 50     # faster EMA for BTC
-    btc_rr_ratio      = 1.5    # lower RR = higher win rate for BTC
-    btc_session       = "london_ny"  # London+NY for BTC
-    btc_min_impulse   = 1.5    # slightly lower impulse threshold
-    btc_ob_validity   = 30     # fresher OBs for BTC
-    btc_atr_sl_mult   = 0.3    # tighter SL for BTC
+    btc_trend_period      = 50
+    btc_rr_ratio          = 1.5
+    btc_session           = "london_ny"
+    btc_min_impulse       = 1.5
+    btc_ob_validity       = 30
+    btc_atr_sl_mult       = 0.3
+    btc_swing_proximity   = 3.0  # BTC more volatile, wider swing proximity
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -227,11 +331,13 @@ class ICTStrategy(Strategy):
             trend_p = self.btc_trend_period
             impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
+            swing_prox = self.btc_swing_proximity
         else:
             session_name = self.session
             trend_p = self.trend_period
             impulse_atr = self.min_impulse_atr
             ob_validity = self.ob_validity_bars
+            swing_prox = self.swing_proximity_atr
 
         _session_mask = make_session_mask(idx, session_name)
         self.in_session = self.I(lambda x: x, _session_mask,
@@ -244,16 +350,30 @@ class ICTStrategy(Strategy):
         self.trend_ema = self.I(compute_ema, self.data.Close, trend_p,
                                 name="TrendEMA", overlay=True)
 
+        self.rsi = self.I(compute_rsi, self.data.Close, self.rsi_period,
+                          name="RSI", overlay=False)
+
+        # Compute swing highs/lows
+        _swing_high, _swing_low = compute_swing_highs_lows(
+            self.data.High, self.data.Low, lookback=self.swing_lookback
+        )
+        self.swing_high_arr = _swing_high
+        self.swing_low_arr = _swing_low
+
         _atr = compute_atr(self.data.High, self.data.Low, self.data.Close, self.atr_period)
         (bull_active, bull_hi, bull_lo,
          bear_active, bear_hi, bear_lo) = detect_order_blocks(
             self.data.Open, self.data.High, self.data.Low, self.data.Close,
             _atr,
+            _swing_high,
+            _swing_low,
             impulse_bars=self.impulse_bars,
             min_impulse_atr=impulse_atr,
             ob_validity_bars=ob_validity,
             min_ob_body_atr=self.min_ob_body_atr,
             use_ce_entry=bool(self.use_ce_entry),
+            swing_proximity_atr=swing_prox,
+            require_swing_confluence=bool(self.require_swing),
         )
 
         self.bull_ob_active = self.I(lambda x: x, bull_active,
@@ -282,6 +402,15 @@ class ICTStrategy(Strategy):
         atr       = self.atr[-1]
         above_ema = price > self.trend_ema[-1]
         below_ema = price < self.trend_ema[-1]
+        rsi_val   = self.rsi[-1]
+
+        # RSI conditions
+        if bool(self.use_rsi_filter):
+            rsi_ok_long  = (rsi_val >= self.rsi_long_min) and (rsi_val <= self.rsi_long_max)
+            rsi_ok_short = (rsi_val >= self.rsi_short_min) and (rsi_val <= self.rsi_short_max)
+        else:
+            rsi_ok_long  = True
+            rsi_ok_short = True
 
         # Choose RR and SL mult based on instrument
         if self._is_btc:
@@ -292,7 +421,7 @@ class ICTStrategy(Strategy):
             sl_mult = self.atr_sl_mult
 
         # ── LONG: Bullish OB retracement ─────────────────────────────
-        if self.bull_ob_active[-1] and in_sess and above_ema:
+        if self.bull_ob_active[-1] and in_sess and above_ema and rsi_ok_long:
             ob_low  = self.bull_ob_low[-1]
             ob_high = self.bull_ob_high[-1]
             if ob_low > 0 and ob_high > ob_low:
@@ -302,7 +431,7 @@ class ICTStrategy(Strategy):
                     self.buy(sl=sl, tp=tp)
 
         # ── SHORT: Bearish OB retracement ────────────────────────────
-        elif self.bear_ob_active[-1] and in_sess and below_ema:
+        elif self.bear_ob_active[-1] and in_sess and below_ema and rsi_ok_short:
             ob_low  = self.bear_ob_low[-1]
             ob_high = self.bear_ob_high[-1]
             if ob_high > 0 and ob_high > ob_low:
