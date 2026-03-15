@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.py[cod]
+*.parquet
+*.log
+.python-version
+.venv/
+dist/
+*.egg-info/
+.DS_Store
+run_*.log
+*.png
+*.html.bak

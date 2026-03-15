@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ICT Autoresearch — Live Dashboard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Courier New', monospace; background: #0d1117; color: #c9d1d9; padding: 20px; }
+  h1 { color: #58a6ff; margin-bottom: 4px; font-size: 1.4rem; }
+  .subtitle { color: #8b949e; font-size: 0.85rem; margin-bottom: 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; }
+  .card h2 { color: #58a6ff; font-size: 1rem; margin-bottom: 12px; }
+  .metric { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #21262d; }
+  .metric:last-child { border-bottom: none; }
+  .metric-label { color: #8b949e; font-size: 0.85rem; }
+  .metric-value { font-weight: bold; font-size: 0.9rem; }
+  .good  { color: #3fb950; }
+  .warn  { color: #d29922; }
+  .bad   { color: #f85149; }
+  .neutral { color: #c9d1d9; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  th { color: #8b949e; text-align: left; padding: 6px 8px; border-bottom: 2px solid #30363d; }
+  td { padding: 5px 8px; border-bottom: 1px solid #21262d; }
+  tr:hover td { background: #21262d; }
+  .keep    { color: #3fb950; }
+  .discard { color: #8b949e; }
+  .crash   { color: #f85149; }
+  .ok      { color: #58a6ff; }
+  .status-bar { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; display: flex; align-items: center; gap: 12px; }
+  .pulse { width: 10px; height: 10px; background: #3fb950; border-radius: 50%; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  #last-update { color: #8b949e; font-size: 0.8rem; }
+  .full-table { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; overflow-x: auto; }
+  .full-table h2 { color: #58a6ff; font-size: 1rem; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+
+<h1>⚡ ICT Autoresearch — Live Dashboard</h1>
+<div class="subtitle">QQQ (NAS100) + BTC/USD | IC Markets CFD | Autonomous Claude Agent</div>
+
+<div class="status-bar">
+  <div class="pulse" id="pulse-dot"></div>
+  <span id="status-text">Loading...</span>
+  <span id="last-update" style="margin-left: auto;"></span>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>📈 QQQ (NAS100)</h2>
+    <div class="metric"><span class="metric-label">Best Sharpe</span><span class="metric-value" id="qqq-sharpe">—</span></div>
+    <div class="metric"><span class="metric-label">Max Drawdown</span><span class="metric-value" id="qqq-dd">—</span></div>
+    <div class="metric"><span class="metric-label">Win Rate</span><span class="metric-value" id="qqq-wr">—</span></div>
+    <div class="metric"><span class="metric-label">Total Trades</span><span class="metric-value" id="qqq-trades">—</span></div>
+    <div class="metric"><span class="metric-label">Profit Factor</span><span class="metric-value" id="qqq-pf">—</span></div>
+    <div class="metric"><span class="metric-label">Return %</span><span class="metric-value" id="qqq-ret">—</span></div>
+    <div class="metric"><span class="metric-label">Best Description</span><span class="metric-value" id="qqq-desc" style="font-size:0.75rem; text-align:right; max-width:180px;">—</span></div>
+  </div>
+  <div class="card">
+    <h2>₿ BTC/USD</h2>
+    <div class="metric"><span class="metric-label">Best Sharpe</span><span class="metric-value" id="btc-sharpe">—</span></div>
+    <div class="metric"><span class="metric-label">Max Drawdown</span><span class="metric-value" id="btc-dd">—</span></div>
+    <div class="metric"><span class="metric-label">Win Rate</span><span class="metric-value" id="btc-wr">—</span></div>
+    <div class="metric"><span class="metric-label">Total Trades</span><span class="metric-value" id="btc-trades">—</span></div>
+    <div class="metric"><span class="metric-label">Profit Factor</span><span class="metric-value" id="btc-pf">—</span></div>
+    <div class="metric"><span class="metric-label">Return %</span><span class="metric-value" id="btc-ret">—</span></div>
+    <div class="metric"><span class="metric-label">Best Description</span><span class="metric-value" id="btc-desc" style="font-size:0.75rem; text-align:right; max-width:180px;">—</span></div>
+  </div>
+</div>
+
+<div class="full-table">
+  <h2>🧪 All Experiments</h2>
+  <table id="results-table">
+    <thead>
+      <tr>
+        <th>Commit</th>
+        <th>Inst</th>
+        <th>Sharpe</th>
+        <th>DD%</th>
+        <th>WR%</th>
+        <th>Trades</th>
+        <th>PF</th>
+        <th>Ret%</th>
+        <th>Status</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody id="results-body">
+      <tr><td colspan="10" style="text-align:center; color:#8b949e; padding:20px;">Loading results...</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<script>
+const TSV_URL = '../results.tsv';
+let bestQQQ = null, bestBTC = null;
+
+function colorSharpe(v) {
+  if (v >= 1.5) return 'good';
+  if (v >= 0.8) return 'warn';
+  return v > 0 ? 'bad' : 'neutral';
+}
+function colorDD(v) {
+  if (v <= 10) return 'good';
+  if (v <= 20) return 'warn';
+  return 'bad';
+}
+function fmt(v, decimals=4) {
+  return isNaN(v) ? '—' : Number(v).toFixed(decimals);
+}
+
+async function loadResults() {
+  try {
+    const resp = await fetch(TSV_URL + '?t=' + Date.now());
+    if (!resp.ok) throw new Error('results.tsv not found');
+    const text = await resp.text();
+    const lines = text.trim().split('\n');
+    if (lines.length < 2) return;
+
+    const rows = lines.slice(1).map(l => {
+      const p = l.split('\t');
+      return {
+        commit: p[0], instrument: p[1],
+        sharpe: parseFloat(p[2]), max_dd: parseFloat(p[3]),
+        win_rate: parseFloat(p[4]), num_trades: parseInt(p[5]),
+        pf: parseFloat(p[6]), ret: parseFloat(p[7]),
+        status: p[8], description: (p[9] || '').trim()
+      };
+    });
+
+    // Best per instrument
+    const validQQQ = rows.filter(r => r.instrument === 'QQQ' && r.status === 'keep');
+    const validBTC = rows.filter(r => r.instrument === 'BTC' && r.status === 'keep');
+
+    if (validQQQ.length) {
+      bestQQQ = validQQQ.reduce((a, b) => a.sharpe > b.sharpe ? a : b);
+      document.getElementById('qqq-sharpe').textContent = fmt(bestQQQ.sharpe, 4);
+      document.getElementById('qqq-sharpe').className = 'metric-value ' + colorSharpe(bestQQQ.sharpe);
+      document.getElementById('qqq-dd').textContent = fmt(bestQQQ.max_dd, 2) + '%';
+      document.getElementById('qqq-dd').className = 'metric-value ' + colorDD(bestQQQ.max_dd);
+      document.getElementById('qqq-wr').textContent = fmt(bestQQQ.win_rate, 1) + '%';
+      document.getElementById('qqq-trades').textContent = bestQQQ.num_trades;
+      document.getElementById('qqq-pf').textContent = fmt(bestQQQ.pf, 2);
+      document.getElementById('qqq-ret').textContent = fmt(bestQQQ.ret, 1) + '%';
+      document.getElementById('qqq-desc').textContent = bestQQQ.description.replace(/\[.*\]/, '').trim();
+    }
+    if (validBTC.length) {
+      bestBTC = validBTC.reduce((a, b) => a.sharpe > b.sharpe ? a : b);
+      document.getElementById('btc-sharpe').textContent = fmt(bestBTC.sharpe, 4);
+      document.getElementById('btc-sharpe').className = 'metric-value ' + colorSharpe(bestBTC.sharpe);
+      document.getElementById('btc-dd').textContent = fmt(bestBTC.max_dd, 2) + '%';
+      document.getElementById('btc-dd').className = 'metric-value ' + colorDD(bestBTC.max_dd);
+      document.getElementById('btc-wr').textContent = fmt(bestBTC.win_rate, 1) + '%';
+      document.getElementById('btc-trades').textContent = bestBTC.num_trades;
+      document.getElementById('btc-pf').textContent = fmt(bestBTC.pf, 2);
+      document.getElementById('btc-ret').textContent = fmt(bestBTC.ret, 1) + '%';
+      document.getElementById('btc-desc').textContent = bestBTC.description.replace(/\[.*\]/, '').trim();
+    }
+
+    // Table (most recent first)
+    const tbody = document.getElementById('results-body');
+    tbody.innerHTML = '';
+    [...rows].reverse().forEach(r => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="font-family:monospace; font-size:0.75rem;">${r.commit}</td>
+        <td>${r.instrument}</td>
+        <td class="${colorSharpe(r.sharpe)}">${fmt(r.sharpe, 4)}</td>
+        <td class="${colorDD(r.max_dd)}">${fmt(r.max_dd, 1)}%</td>
+        <td>${fmt(r.win_rate, 1)}%</td>
+        <td>${r.num_trades}</td>
+        <td>${fmt(r.pf, 2)}</td>
+        <td>${fmt(r.ret, 1)}%</td>
+        <td class="${r.status}">${r.status}</td>
+        <td style="font-size:0.75rem; max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${r.description}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    // Status
+    const total = rows.length;
+    const kept = rows.filter(r => r.status === 'keep').length;
+    document.getElementById('status-text').textContent =
+      `${total} experiments | ${kept} kept | Last: ${rows[rows.length-1]?.description?.substring(0,60) || '—'}`;
+    document.getElementById('last-update').textContent =
+      'Updated: ' + new Date().toLocaleTimeString();
+
+  } catch(e) {
+    document.getElementById('status-text').textContent = 'Waiting for results.tsv... (' + e.message + ')';
+    document.getElementById('pulse-dot').style.background = '#d29922';
+  }
+}
+
+// Auto-refresh every 30 seconds
+loadResults();
+setInterval(loadResults, 30000);
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+[project]
+name = "ict-autoresearch"
+version = "0.1.0"
+description = "Autonomous ICT trading algorithm research for NASDAQ/BTC via Claude agents"
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=0.78.0",
+    "backtesting>=0.3.3",
+    "yfinance>=0.2.40",
+    "pandas>=2.0.0",
+    "numpy>=1.24.0",
+    "pyarrow>=14.0.0",
+    "python-dotenv>=1.0.0",
+    "matplotlib>=3.7.0",
+    "pytz>=2023.3",
+    "alpaca-py>=0.20.0",
+    "tabulate>=0.9.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+
+[tool.uv]
+package = false
