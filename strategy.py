@@ -1,13 +1,24 @@
 """
 strategy.py — AGENT EDITS THIS FILE.
 
-OB Experiment: True ICT Order Block detection.
-- Bullish OB: last bearish candle before a 5-bar bullish impulse move
-- Enter at OB 50% level (Consequent Encroachment)
-- OB must be fresh (< 50 bars old)
-- Move strength filter: impulse > 1.5x ATR
-- NY Open killzone for QQQ, London for BTC
-- Stop: below OB low, TP: 2.5:1 RR
+This is the only file the research agent modifies.
+Everything is fair game: signal logic, parameters, entry/exit rules,
+indicator combinations, killzone selection, position sizing.
+
+What you CANNOT do:
+  - Modify market.py (evaluation harness is fixed)
+  - Add new package dependencies not in pyproject.toml
+  - Use future data (.shift(-N) with negative N is look-ahead bias)
+
+CRITICAL: Session masks must be precomputed from self.data.df.index in init().
+Passing self.data.Close to a function will give a numpy array with no DatetimeIndex.
+Always use the pattern:
+    idx = self.data.df.index
+    mask = make_session_mask(idx, "ny_open")
+    self.in_session = self.I(lambda x: x, mask, name="Session")
+
+The goal: maximize Sharpe ratio across QQQ and BTC.
+Run:  python strategy.py
 """
 
 from __future__ import annotations
@@ -19,8 +30,27 @@ from backtesting import Strategy
 
 from market import evaluate, print_metrics
 
+# ============================================================
+# SESSION MASK UTILITY
+# Must be called with a DatetimeIndex (self.data.df.index), NOT a Close array.
+# ============================================================
 
 def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> np.ndarray:
+    """
+    Build a boolean session mask from a DatetimeIndex (US/Eastern).
+
+    CORRECT usage in init():
+        idx = self.data.df.index
+        ny_mask = make_session_mask(idx, "ny_open")
+        self.in_session = self.I(lambda x: x, ny_mask, name="Session")
+
+    session options:
+      ny_open       — 9:30 AM – 11:30 AM ET  (primary for QQQ)
+      london        — 2:00 AM – 5:00 AM ET   (good for BTC)
+      asian         — 8:00 PM – 1:00 AM ET   (BTC overnight)
+      ny_close      — 3:00 PM – 4:00 PM ET
+      all_sessions  — all of the above combined
+    """
     t = df_index.hour + df_index.minute / 60.0
 
     if session == "ny_open":
@@ -33,10 +63,10 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
         mask = (t >= 15.0) & (t < 16.0)
     elif session == "all_sessions":
         mask = (
-            ((t >= 9.5)  & (t < 11.5)) |
-            ((t >= 2.0)  & (t < 5.0))  |
-            ((t >= 20.0) | (t < 1.0))  |
-            ((t >= 15.0) & (t < 16.0))
+            ((t >= 9.5)  & (t < 11.5)) |   # NY Open
+            ((t >= 2.0)  & (t < 5.0))  |   # London
+            ((t >= 20.0) | (t < 1.0))  |   # Asian
+            ((t >= 15.0) & (t < 16.0))     # NY Close
         )
     else:
         mask = np.ones(len(df_index), dtype=bool)
@@ -44,8 +74,77 @@ def make_session_mask(df_index: pd.DatetimeIndex, session: str = "ny_open") -> n
     return np.array(mask, dtype=bool)
 
 
+# ============================================================
+# ICT SIGNAL FUNCTIONS
+# All take numpy arrays, return numpy boolean arrays.
+# Use only past data — no negative shifts. ✓
+# ============================================================
+
+def detect_bullish_fvg(high: np.ndarray, low: np.ndarray,
+                        threshold: float = 0.002) -> np.ndarray:
+    """
+    Bullish FVG: current low > 2 bars ago high.
+    Three-candle gap — price left an imbalance zone below.
+    Safe: shift(2) looks backward. ✓
+    """
+    h = pd.Series(high)
+    l = pd.Series(low)
+    gap_pct = (l - h.shift(2)) / h.shift(2)
+    return ((gap_pct > 0) & (gap_pct >= threshold)).fillna(False).values
+
+
+def detect_bearish_fvg(high: np.ndarray, low: np.ndarray,
+                        threshold: float = 0.002) -> np.ndarray:
+    """
+    Bearish FVG: 2 bars ago low > current high.
+    Imbalance zone left above price.
+    Safe: shift(2) looks backward. ✓
+    """
+    h = pd.Series(high)
+    l = pd.Series(low)
+    gap_pct = (l.shift(2) - h) / h
+    return ((gap_pct > 0) & (gap_pct >= threshold)).fillna(False).values
+
+
+def recent_signal(signal: np.ndarray, window: int = 5) -> np.ndarray:
+    """
+    True if signal was True in any of the last `window` bars.
+    Allows entry a few bars after the signal fires — more realistic.
+    """
+    return pd.Series(signal.astype(float)).rolling(window, min_periods=1).max().astype(bool).values
+
+
+def detect_ssl_sweep(low: np.ndarray, close: np.ndarray,
+                     lookback: int = 20) -> np.ndarray:
+    """
+    Sell-side liquidity sweep:
+    Low breaks N-bar prior low but closes ABOVE it.
+    → Smart money swept sell stops, now likely reversing UP.
+    Long signal. ✓
+    """
+    l = pd.Series(low)
+    c = pd.Series(close)
+    prior_low = l.shift(1).rolling(window=lookback).min()
+    return ((l < prior_low) & (c > prior_low)).fillna(False).values
+
+
+def detect_bsl_sweep(high: np.ndarray, close: np.ndarray,
+                     lookback: int = 20) -> np.ndarray:
+    """
+    Buy-side liquidity sweep:
+    High breaks N-bar prior high but closes BELOW it.
+    → Smart money swept buy stops, now likely reversing DOWN.
+    Short signal. ✓
+    """
+    h = pd.Series(high)
+    c = pd.Series(close)
+    prior_high = h.shift(1).rolling(window=lookback).max()
+    return ((h > prior_high) & (c < prior_high)).fillna(False).values
+
+
 def compute_atr(high: np.ndarray, low: np.ndarray,
                 close: np.ndarray, period: int) -> np.ndarray:
+    """Average True Range. No look-ahead. ✓"""
     h = pd.Series(high)
     l = pd.Series(low)
     c = pd.Series(close)
@@ -54,174 +153,84 @@ def compute_atr(high: np.ndarray, low: np.ndarray,
 
 
 def compute_ema(close: np.ndarray, period: int) -> np.ndarray:
+    """Exponential moving average. No look-ahead. ✓"""
     return pd.Series(close).ewm(span=period, adjust=False).mean().fillna(0).values
 
 
-def detect_bullish_ob(open_: np.ndarray, high: np.ndarray,
-                      low: np.ndarray, close: np.ndarray,
-                      atr: np.ndarray,
-                      impulse_bars: int = 5,
-                      atr_mult: float = 1.5) -> np.ndarray:
-    """
-    Detect bullish Order Block formation:
-    A bearish candle (close < open) followed by an N-bar bullish impulse
-    where total move > atr_mult * ATR.
-    Returns array where True marks the OB candle index.
-    """
-    n = len(close)
-    ob_signal = np.zeros(n, dtype=bool)
-
-    for i in range(1, n - impulse_bars):
-        # OB candle must be bearish
-        if close[i] >= open_[i]:
-            continue
-        # Check impulse: next impulse_bars candles move up significantly
-        impulse_start = close[i]
-        impulse_end = close[i + impulse_bars]
-        if impulse_end <= impulse_start:
-            continue
-        move = impulse_end - impulse_start
-        ref_atr = atr[i] if atr[i] > 0 else 1e-10
-        if move >= atr_mult * ref_atr:
-            ob_signal[i] = True
-
-    return ob_signal
+def compute_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
+    """RSI oscillator. No look-ahead. ✓"""
+    c = pd.Series(close)
+    delta = c.diff()
+    gain = delta.clip(lower=0).ewm(span=period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(span=period, adjust=False).mean()
+    rs = gain / (loss + 1e-10)
+    return (100 - 100 / (1 + rs)).fillna(50).values
 
 
-def detect_bearish_ob(open_: np.ndarray, high: np.ndarray,
-                      low: np.ndarray, close: np.ndarray,
-                      atr: np.ndarray,
-                      impulse_bars: int = 5,
-                      atr_mult: float = 1.5) -> np.ndarray:
-    """
-    Detect bearish Order Block formation:
-    A bullish candle (close > open) followed by an N-bar bearish impulse
-    where total move > atr_mult * ATR.
-    Returns array where True marks the OB candle index.
-    """
-    n = len(close)
-    ob_signal = np.zeros(n, dtype=bool)
-
-    for i in range(1, n - impulse_bars):
-        # OB candle must be bullish
-        if close[i] <= open_[i]:
-            continue
-        # Check impulse: next impulse_bars candles move down significantly
-        impulse_start = close[i]
-        impulse_end = close[i + impulse_bars]
-        if impulse_end >= impulse_start:
-            continue
-        move = impulse_start - impulse_end
-        ref_atr = atr[i] if atr[i] > 0 else 1e-10
-        if move >= atr_mult * ref_atr:
-            ob_signal[i] = True
-
-    return ob_signal
-
+# ============================================================
+# ICT STRATEGY — agent modifies this class
+# ============================================================
 
 class ICTStrategy(Strategy):
     """
-    ICT Order Block Strategy:
+    Baseline ICT strategy: FVG + liquidity sweep at NY Open killzone.
 
-    Bullish OB: Last bearish candle before 5-bar bullish impulse (>1.5 ATR)
-    Entry: When price retraces to OB 50% level (CE) during NY Open
-    Stop: Below OB low
-    TP: 2.5:1 RR
+    Long:  recent bullish FVG (within fvg_window bars) +
+           in NY Open killzone + price above EMA trend
+    Short: recent bearish FVG + NY Open killzone + price below EMA trend
 
-    Bearish OB: Last bullish candle before 5-bar bearish impulse (>1.5 ATR)
-    Entry: When price retraces to OB 50% level (CE) during NY Open
-    Stop: Above OB high
-    TP: 2.5:1 RR
+    Stop loss:  1.5 × ATR
+    Take profit: 2.0:1 RR
 
-    OB staleness: invalidate if > ob_max_age bars old
-    OB invalidation: if price closes through OB entirely
+    The NY Open killzone (9:30–11:30 AM ET) is correctly computed from
+    the DataFrame DatetimeIndex in init() — NOT from the Close numpy array.
     """
 
-    # Parameters
-    impulse_bars   = 5      # bars in impulse move to define OB
-    atr_mult       = 1.5    # minimum impulse size in ATRs
-    atr_period     = 14
-    ob_max_age     = 50     # max bars since OB formed (staleness filter)
-    rr_ratio       = 2.5    # reward:risk
-    trend_period   = 100    # EMA for trend filter
-    session        = "ny_open"
+    # ── Tunable parameters (agent modifies these) ─────────────────────
+    fvg_threshold = 0.001   # min FVG gap size as fraction of price
+    fvg_window    = 5       # bars after FVG to allow entry
+    liq_lookback  = 20      # bars for liquidity sweep detection
+    atr_period    = 14      # ATR smoothing period
+    rr_ratio      = 2.0     # reward-to-risk ratio
+    atr_sl_mult   = 1.5     # stop loss = ATR × this
+    trend_period  = 50      # EMA period for trend filter
+    session       = "ny_open"  # killzone: ny_open, london, asian, all_sessions
+    # ─────────────────────────────────────────────────────────────────
 
     def init(self):
+        # ── Session mask (CORRECT pattern: use df.index, not Close array) ──
         idx = self.data.df.index
         _session_mask = make_session_mask(idx, self.session)
         self.in_session = self.I(lambda x: x, _session_mask,
                                  name="Session", overlay=False)
 
-        self.atr = self.I(compute_atr,
-                          self.data.High, self.data.Low, self.data.Close,
-                          self.atr_period, name="ATR", overlay=False)
+        # ── FVG signals with recency window ───────────────────────────
+        _bull_fvg_raw = detect_bullish_fvg(self.data.High, self.data.Low, self.fvg_threshold)
+        _bear_fvg_raw = detect_bearish_fvg(self.data.High, self.data.Low, self.fvg_threshold)
 
+        self.bull_fvg = self.I(lambda x: x, recent_signal(_bull_fvg_raw, self.fvg_window),
+                               name="Bull FVG", overlay=False)
+        self.bear_fvg = self.I(lambda x: x, recent_signal(_bear_fvg_raw, self.fvg_window),
+                               name="Bear FVG", overlay=False)
+
+        # ── Liquidity sweeps ─────────────────────────────────────────
+        self.ssl = self.I(detect_ssl_sweep,
+                          self.data.Low, self.data.Close, self.liq_lookback,
+                          name="SSL", overlay=False)
+        self.bsl = self.I(detect_bsl_sweep,
+                          self.data.High, self.data.Close, self.liq_lookback,
+                          name="BSL", overlay=False)
+
+        # ── Trend filter ─────────────────────────────────────────────
         self.trend_ema = self.I(compute_ema, self.data.Close, self.trend_period,
-                                name="TrendEMA", overlay=True)
+                                name="Trend EMA", overlay=True)
 
-        # Detect OB candles (these mark WHERE the OB formed)
-        _bull_ob = detect_bullish_ob(
-            self.data.Open, self.data.High, self.data.Low, self.data.Close,
-            self.atr[:], self.impulse_bars, self.atr_mult
-        )
-        _bear_ob = detect_bearish_ob(
-            self.data.Open, self.data.High, self.data.Low, self.data.Close,
-            self.atr[:], self.impulse_bars, self.atr_mult
-        )
-        self.bull_ob = self.I(lambda x: x, _bull_ob, name="BullOB", overlay=False)
-        self.bear_ob = self.I(lambda x: x, _bear_ob, name="BearOB", overlay=False)
-
-        # Track active OB zones: (ob_high, ob_low, ob_50, formed_at)
-        self._active_bull_obs = []  # list of dicts
-        self._active_bear_obs = []
+        # ── ATR ──────────────────────────────────────────────────────
+        self.atr = self.I(compute_atr,
+                          self.data.High, self.data.Low, self.data.Close, self.atr_period,
+                          name="ATR", overlay=False)
 
     def next(self):
-        bar = len(self.data.Close) - 1
-        price = self.data.Close[-1]
-        high  = self.data.High[-1]
-        low   = self.data.Low[-1]
-
-        # Register new OBs at current bar
-        # Bull OB: bearish candle, so ob_high = open, ob_low = close (body)
-        # Use body for OB zone (open/close), not wicks
-        if self.bull_ob[-1]:
-            ob_open  = self.data.Open[-1]
-            ob_close = self.data.Close[-1]
-            ob_high  = max(ob_open, ob_close)
-            ob_low   = min(ob_open, ob_close)
-            ob_50    = (ob_high + ob_low) / 2.0
-            self._active_bull_obs.append({
-                'high': ob_high,
-                'low':  ob_low,
-                'ce':   ob_50,
-                'formed': bar
-            })
-
-        if self.bear_ob[-1]:
-            ob_open  = self.data.Open[-1]
-            ob_close = self.data.Close[-1]
-            ob_high  = max(ob_open, ob_close)
-            ob_low   = min(ob_open, ob_close)
-            ob_50    = (ob_high + ob_low) / 2.0
-            self._active_bear_obs.append({
-                'high': ob_high,
-                'low':  ob_low,
-                'ce':   ob_50,
-                'formed': bar
-            })
-
-        # Prune stale and invalidated OBs
-        # Bull OB invalidated if price closes BELOW ob_low
-        self._active_bull_obs = [
-            ob for ob in self._active_bull_obs
-            if (bar - ob['formed'] <= self.ob_max_age) and (price >= ob['low'] * 0.999)
-        ]
-        # Bear OB invalidated if price closes ABOVE ob_high
-        self._active_bear_obs = [
-            ob for ob in self._active_bear_obs
-            if (bar - ob['formed'] <= self.ob_max_age) and (price <= ob['high'] * 1.001)
-        ]
-
         if self.position:
             return
 
@@ -229,53 +238,30 @@ class ICTStrategy(Strategy):
         if atr <= 0:
             return
 
-        in_sess   = self.in_session[-1]
-        above_ema = price > self.trend_ema[-1]
-        below_ema = price < self.trend_ema[-1]
+        price    = self.data.Close[-1]
+        in_sess  = self.in_session[-1]
+        sl_dist  = atr * self.atr_sl_mult
+        above_ma = price > self.trend_ema[-1]
+        below_ma = price < self.trend_ema[-1]
 
-        if not in_sess:
-            return
+        # ── LONG: bullish FVG + session + uptrend ────────────────────
+        if self.bull_fvg[-1] and in_sess and above_ma:
+            sl = price - sl_dist
+            tp = price + sl_dist * self.rr_ratio
+            if sl > 0 and tp > price:
+                self.buy(sl=sl, tp=tp)
 
-        # Check for bull OB entry: price retraces to CE level
-        for ob in self._active_bull_obs:
-            age = bar - ob['formed']
-            if age < self.impulse_bars:
-                # OB too fresh — impulse not yet complete
-                continue
-            # Price touches CE from above (retracing into OB)
-            if low <= ob['ce'] and price >= ob['low']:
-                if above_ema:
-                    entry = ob['ce']
-                    sl = ob['low'] - atr * 0.3  # just below OB low
-                    sl_dist = entry - sl
-                    if sl_dist <= 0:
-                        continue
-                    tp = entry + sl_dist * self.rr_ratio
-                    self.buy(sl=sl, tp=tp)
-                    break
+        # ── SHORT: bearish FVG + session + downtrend ─────────────────
+        elif self.bear_fvg[-1] and in_sess and below_ma:
+            sl = price + sl_dist
+            tp = price - sl_dist * self.rr_ratio
+            if sl > price and tp > 0:
+                self.sell(sl=sl, tp=tp)
 
-        if self.position:
-            return
 
-        # Check for bear OB entry: price retraces to CE level
-        for ob in self._active_bear_obs:
-            age = bar - ob['formed']
-            if age < self.impulse_bars:
-                continue
-            # Price touches CE from below (retracing into OB)
-            if high >= ob['ce'] and price <= ob['high']:
-                if below_ema:
-                    entry = ob['ce']
-                    sl = ob['high'] + atr * 0.3
-                    sl_dist = sl - entry
-                    if sl_dist <= 0:
-                        continue
-                    tp = entry - sl_dist * self.rr_ratio
-                    if tp <= 0:
-                        continue
-                    self.sell(sl=sl, tp=tp)
-                    break
-
+# ============================================================
+# MAIN
+# ============================================================
 
 if __name__ == "__main__":
     instruments = sys.argv[1:] if len(sys.argv) > 1 else ["QQQ", "BTC"]
