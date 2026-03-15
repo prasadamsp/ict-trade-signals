@@ -2,9 +2,9 @@
 strategy.py — AGENT EDITS THIS FILE.
 
 Order Block specialist strategy — structural OB with swing point filter.
-QQQ: NY open session, EMA200 trend filter, RR=2.5
-OB must be at/near a previous swing high/low for structural significance.
-BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
+QQQ: NY open session, EMA200 trend filter, RR=2.5 — LOCKED (Sharpe 1.217)
+BTC: Long-only (bull bias), London+NY session, EMA50 trend, RR=2.0
+     RSI oversold filter to improve win rate above 50%
 """
 
 from __future__ import annotations
@@ -73,11 +73,6 @@ def compute_swing_highs_lows(
     low: np.ndarray,
     lookback: int = 10,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Detect swing highs and lows using a rolling window.
-    A swing high at bar i: high[i] == max(high[i-lookback:i+lookback+1])
-    Returns arrays with swing high/low values (0 if not a swing point).
-    """
     n = len(high)
     swing_high = np.zeros(n)
     swing_low = np.zeros(n)
@@ -273,15 +268,16 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
-    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
+    QQQ: NY open session, EMA200 trend, RR=2.5 — LOCKED at Sharpe 1.217
+    BTC: Long-only (BTC bull bias), London session only, EMA200 trend,
+         RSI 30-55 filter (oversold/neutral = demand zone), RR=2.0
     """
 
-    # ── Base Parameters (QQQ-tuned) ────────────────────────────────
+    # ── Base Parameters (QQQ-tuned) — DO NOT CHANGE ───────────────
     impulse_bars          = 5
-    min_impulse_atr       = 1.5    # relaxed from 2.0 to get more QQQ trades
-    ob_validity_bars      = 60     # extended from 40
-    min_ob_body_atr       = 0.2    # relaxed from 0.3
+    min_impulse_atr       = 1.5
+    ob_validity_bars      = 60
+    min_ob_body_atr       = 0.2
     atr_period            = 14
     trend_period          = 200
     rr_ratio              = 2.5
@@ -291,25 +287,30 @@ class ICTStrategy(Strategy):
 
     # ── Swing confluence filter ─────────────────────────────────────
     swing_lookback        = 10
-    swing_proximity_atr   = 3.0    # widened from 2.0 to allow more trades
+    swing_proximity_atr   = 3.0
     require_swing         = 1
 
     # ── RSI filter ─────────────────────────────────────────────────
     rsi_period            = 14
-    rsi_long_min          = 30     # relaxed from 35
-    rsi_long_max          = 70     # relaxed from 65
+    rsi_long_min          = 30
+    rsi_long_max          = 70
     rsi_short_min         = 30
     rsi_short_max         = 70
     use_rsi_filter        = 1
 
     # ── BTC override parameters ────────────────────────────────────
-    btc_trend_period      = 50
-    btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
-    btc_session           = "london_ny"
+    # Long-only BTC: buy at demand OBs during London session
+    # RSI oversold filter: only enter longs when RSI < 55 (not overbought)
+    btc_trend_period      = 200    # EMA200 for BTC macro trend
+    btc_rr_ratio          = 2.0    # RR=2.0 for BTC
+    btc_session           = "london"   # London session only (2-5 AM ET)
     btc_min_impulse       = 1.5
-    btc_ob_validity       = 40     # extended from 30
-    btc_atr_sl_mult       = 0.4    # slightly tighter SL
+    btc_ob_validity       = 60
+    btc_atr_sl_mult       = 0.5
     btc_swing_proximity   = 3.0
+    btc_long_only         = 1      # BTC long-only flag
+    btc_rsi_long_min      = 25     # enter only when not overbought
+    btc_rsi_long_max      = 55     # cap at 55 to avoid chasing tops
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
@@ -395,41 +396,56 @@ class ICTStrategy(Strategy):
         below_ema = price < self.trend_ema[-1]
         rsi_val   = self.rsi[-1]
 
-        # RSI conditions
-        if bool(self.use_rsi_filter):
-            rsi_ok_long  = (rsi_val >= self.rsi_long_min) and (rsi_val <= self.rsi_long_max)
-            rsi_ok_short = (rsi_val >= self.rsi_short_min) and (rsi_val <= self.rsi_short_max)
-        else:
-            rsi_ok_long  = True
-            rsi_ok_short = True
-
-        # Choose RR and SL mult based on instrument
         if self._is_btc:
             rr = self.btc_rr_ratio
             sl_mult = self.btc_atr_sl_mult
+            long_only = bool(self.btc_long_only)
+
+            # BTC RSI filter: enter longs only when RSI is not overbought
+            rsi_ok_long = (rsi_val >= self.btc_rsi_long_min) and (rsi_val <= self.btc_rsi_long_max)
+            rsi_ok_short = False  # no shorts for BTC
+
+            # ── LONG: Bullish OB retracement (BTC) ───────────────────
+            if self.bull_ob_active[-1] and in_sess and above_ema and rsi_ok_long:
+                ob_low  = self.bull_ob_low[-1]
+                ob_high = self.bull_ob_high[-1]
+                if ob_low > 0 and ob_high > ob_low:
+                    sl = ob_low - atr * sl_mult
+                    tp = price + (price - sl) * rr
+                    if sl > 0 and tp > price and sl < price:
+                        self.buy(sl=sl, tp=tp)
+
         else:
+            # QQQ: original logic — DO NOT CHANGE
             rr = self.rr_ratio
             sl_mult = self.atr_sl_mult
 
-        # ── LONG: Bullish OB retracement ─────────────────────────────
-        if self.bull_ob_active[-1] and in_sess and above_ema and rsi_ok_long:
-            ob_low  = self.bull_ob_low[-1]
-            ob_high = self.bull_ob_high[-1]
-            if ob_low > 0 and ob_high > ob_low:
-                sl = ob_low - atr * sl_mult
-                tp = price + (price - sl) * rr
-                if sl > 0 and tp > price and sl < price:
-                    self.buy(sl=sl, tp=tp)
+            if bool(self.use_rsi_filter):
+                rsi_ok_long  = (rsi_val >= self.rsi_long_min) and (rsi_val <= self.rsi_long_max)
+                rsi_ok_short = (rsi_val >= self.rsi_short_min) and (rsi_val <= self.rsi_short_max)
+            else:
+                rsi_ok_long  = True
+                rsi_ok_short = True
 
-        # ── SHORT: Bearish OB retracement ────────────────────────────
-        elif self.bear_ob_active[-1] and in_sess and below_ema and rsi_ok_short:
-            ob_low  = self.bear_ob_low[-1]
-            ob_high = self.bear_ob_high[-1]
-            if ob_high > 0 and ob_high > ob_low:
-                sl = ob_high + atr * sl_mult
-                tp = price - (sl - price) * rr
-                if sl > price and tp > 0:
-                    self.sell(sl=sl, tp=tp)
+            # ── LONG: Bullish OB retracement ─────────────────────────
+            if self.bull_ob_active[-1] and in_sess and above_ema and rsi_ok_long:
+                ob_low  = self.bull_ob_low[-1]
+                ob_high = self.bull_ob_high[-1]
+                if ob_low > 0 and ob_high > ob_low:
+                    sl = ob_low - atr * sl_mult
+                    tp = price + (price - sl) * rr
+                    if sl > 0 and tp > price and sl < price:
+                        self.buy(sl=sl, tp=tp)
+
+            # ── SHORT: Bearish OB retracement ────────────────────────
+            elif self.bear_ob_active[-1] and in_sess and below_ema and rsi_ok_short:
+                ob_low  = self.bear_ob_low[-1]
+                ob_high = self.bear_ob_high[-1]
+                if ob_high > 0 and ob_high > ob_low:
+                    sl = ob_high + atr * sl_mult
+                    tp = price - (sl - price) * rr
+                    if sl > price and tp > 0:
+                        self.sell(sl=sl, tp=tp)
 
 
 # ============================================================
