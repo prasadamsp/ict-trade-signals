@@ -99,3 +99,5 @@ fe963f3	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	To further improve the 
 fe963f3	BTC	-0.591672	9.3568	28.5714	28	0.6083	-5.1374	ok	To further improve the performance of the ICTStrategy on both QQQ and BTC, we need to analyze what has worked and what h
 579cd00	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	To improve the strategy, let's analyze the results. QQQ has shown excellent results with a Sharpe ratio of 1.217, but BT
 579cd00	BTC	-0.820445	11.1888	23.0769	26	0.5349	-6.5627	ok	To improve the strategy, let's analyze the results. QQQ has shown excellent results with a Sharpe ratio of 1.217, but BT
+8577e7e	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	To improve the strategy, let's analyze the results. QQQ has shown excellent results with a Sharpe ratio of 1.217, but BT
+8577e7e	BTC	0.149143	7.5895	37.0968	62	1.0574	2.0213	ok	To improve the strategy, let's analyze the results. QQQ has shown excellent results with a Sharpe ratio of 1.217, but BT
