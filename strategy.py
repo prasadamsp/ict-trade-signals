@@ -1,10 +1,10 @@
 """
 strategy.py — AGENT EDITS THIS FILE.
 
-Order Block strategy with structural swing confluence filter.
-
+Order Block specialist strategy — structural OB with swing point filter.
 QQQ: NY open session, EMA200 trend filter, RR=2.5
-BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
+OB must be at/near a previous swing high/low for structural significance.
+BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
 """
 
 from __future__ import annotations
@@ -273,7 +273,7 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend filter, RR=2.5, relaxed swing filter
+    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
     BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
     """
 
@@ -309,7 +309,7 @@ class ICTStrategy(Strategy):
     btc_min_impulse       = 1.5
     btc_ob_validity       = 40     # extended from 30
     btc_atr_sl_mult       = 0.4    # slightly tighter SL
-    btc_swing_proximity   = 4.0   # changed from 3.0
+    btc_swing_proximity   = 3.0
     # ───────────────────────────────────────────────────────────────
 
     def init(self):
