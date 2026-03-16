@@ -105,3 +105,5 @@ c54f226	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	To improve the performa
 c54f226	BTC	0.000000	0.0000	0.0000	14	0.0000	0.0000	insufficient_trades	To improve the performance of the ICTStrategy on both QQQ and BTC, we need to analyze what has worked and what hasn't ba
 cb52684	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	baseline
 cb52684	BTC	-0.100035	6.5615	38.2979	47	0.9568	-1.1429	ok	baseline
+9b565b3	QQQ	1.217492	3.4094	42.8571	21	2.2476	12.2767	ok	baseline
+9b565b3	BTC	-0.100035	6.5615	38.2979	47	0.9568	-1.1429	ok	baseline
