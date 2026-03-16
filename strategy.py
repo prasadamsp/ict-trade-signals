@@ -107,7 +107,6 @@ def detect_order_blocks(
     swing_low: np.ndarray,
     impulse_bars: int = 5,
     min_impulse_atr: float = 2.0,
-    btc_min_impulse_atr: float = 2.5,  # New BTC specific parameter
     ob_validity_bars: int = 50,
     min_ob_body_atr: float = 0.3,
     use_ce_entry: bool = True,
@@ -274,14 +273,13 @@ class ICTStrategy(Strategy):
     """
     Order Block strategy with structural swing confluence filter.
 
-    QQQ: NY open session, EMA200 trend filter, RR=2.5
-    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 since win rate >50%)
+    QQQ: NY open session, EMA200 trend, RR=2.5, relaxed swing filter
+    BTC: London+NY session, EMA50 trend, RR=2.5 (boosted from 1.5 — win rate >50%)
     """
 
     # ── Base Parameters (QQQ-tuned) ────────────────────────────────
     impulse_bars          = 5
     min_impulse_atr       = 1.5    # relaxed from 2.0 to get more QQQ trades
-    btc_min_impulse_atr    = 2.5    # Specific for BTC
     ob_validity_bars      = 60     # extended from 40
     min_ob_body_atr       = 0.2    # relaxed from 0.3
     atr_period            = 14
@@ -308,6 +306,7 @@ class ICTStrategy(Strategy):
     btc_trend_period      = 50
     btc_rr_ratio          = 2.5    # boosted from 1.5 — win rate >50% justifies higher RR
     btc_session           = "london_ny"
+    btc_min_impulse       = 1.5
     btc_ob_validity       = 40     # extended from 30
     btc_atr_sl_mult       = 0.4    # slightly tighter SL
     btc_swing_proximity   = 3.0
@@ -321,7 +320,7 @@ class ICTStrategy(Strategy):
         if self._is_btc:
             session_name = self.btc_session
             trend_p = self.btc_trend_period
-            impulse_atr = self.btc_min_impulse_atr
+            impulse_atr = self.btc_min_impulse
             ob_validity = self.btc_ob_validity
             swing_prox = self.btc_swing_proximity
         else:
@@ -361,7 +360,6 @@ class ICTStrategy(Strategy):
             _swing_low,
             impulse_bars=self.impulse_bars,
             min_impulse_atr=impulse_atr,
-            btc_min_impulse_atr=self.btc_min_impulse_atr,
             ob_validity_bars=ob_validity,
             min_ob_body_atr=self.min_ob_body_atr,
             use_ce_entry=bool(self.use_ce_entry),
@@ -447,4 +445,3 @@ if __name__ == "__main__":
         print(f"{'='*50}")
         metrics = evaluate(ICTStrategy, instrument)
         print_metrics(metrics, instrument)
-
