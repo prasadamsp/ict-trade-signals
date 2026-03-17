@@ -12,17 +12,18 @@ import json
 import sys
 import time
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytz
 import yfinance as yf
 
 warnings.filterwarnings("ignore")
 
-ET_OFFSET = -4   # EDT (March–November); change to -5 for EST (Nov–March)
-OUT_PATH  = Path(__file__).parent / "live_data.json"
+EASTERN  = pytz.timezone("US/Eastern")
+OUT_PATH = Path(__file__).parent / "live_data.json"
 
 
 # ── Indicators ────────────────────────────────────────────────────────────────
@@ -201,12 +202,10 @@ def fetch_instrument(ticker, ema_period, ob_validity, is_btc=False):
         return None
 
     df.columns = df.columns.get_level_values(0)
-    # Convert to ET
-    if df.index.tz is not None:
-        df.index = df.index.tz_convert("UTC").tz_localize(None)
-    else:
-        df.index = df.index.tz_localize(None)
-    df.index = df.index + pd.Timedelta(hours=ET_OFFSET)
+    # Convert to US/Eastern (handles EDT/EST DST automatically)
+    if df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    df.index = df.index.tz_convert(EASTERN)
 
     df["EMA"] = compute_ema(df["Close"], ema_period)
     df["ATR"] = compute_atr(df["High"], df["Low"], df["Close"], 14)
@@ -306,8 +305,7 @@ def run_scan():
     backtest = load_backtest_best()
 
     data = {
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S ET"),
-        "et_offset": ET_OFFSET,
+        "generated_at": datetime.now(EASTERN).strftime("%Y-%m-%d %H:%M:%S ET"),
         "qqq": qqq,
         "btc": btc,
         "backtest": backtest,
@@ -315,8 +313,8 @@ def run_scan():
             "name": "ICT Order Block — Structural CE Entry",
             "qqq_params": "EMA200 trend | NY Open 9:30–11:30 ET | RR 2.5:1 | SL 0.5×ATR | ob_validity 60 bars",
             "btc_params": "EMA50 trend  | NY Open 9:30–11:30 ET | RR 3.0:1 | SL 0.3×ATR | ob_validity 30 bars",
-            "backtest_sharpe_qqq": 1.2175,
-            "backtest_sharpe_btc": 1.1246,
+            "backtest_sharpe_qqq": backtest.get("QQQ", {}).get("sharpe", None),
+            "backtest_sharpe_btc": backtest.get("BTC", {}).get("sharpe", None),
             "backtest_period": "2024-04-01 → 2025-12-31",
         },
     }

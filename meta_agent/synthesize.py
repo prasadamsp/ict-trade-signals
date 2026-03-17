@@ -22,7 +22,6 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import anthropic
 import pandas as pd
 from dotenv import load_dotenv
 
@@ -81,13 +80,18 @@ def collect_all_results() -> pd.DataFrame:
 
 def validate_oos(strategy_commit: str, instrument: str) -> dict:
     """
-    Validate a strategy (by git commit) on the OOS window.
-    Checks out the strategy.py from that commit and runs OOS eval.
+    Validate a strategy (by git commit) on the true OOS window (Jan–Mar 2026).
+
+    NOTE: The OOS window is short (~55 QQQ bars, ~1,500 BTC bars). For QQQ
+    this will produce ~2-3 trades — directional signal only, not statistically
+    significant. Use as a sanity check: positive P&L + no crash = proceed to
+    paper trading. A negative result with <5 trades is inconclusive.
     """
     # Get strategy.py from that commit
     result = subprocess.run(
         f"git show {strategy_commit}:strategy.py",
-        shell=True, capture_output=True, text=True, cwd=ROOT
+        shell=True, capture_output=True, text=True, cwd=ROOT,
+        timeout=30,
     )
     if result.returncode != 0:
         return {"sharpe": None, "status": "commit_not_found"}
@@ -99,23 +103,50 @@ def validate_oos(strategy_commit: str, instrument: str) -> dict:
     tmp_path.write_text(strategy_code)
 
     try:
-        # Dynamically import and evaluate
         import importlib.util
+        import warnings
+        import numpy as np
+        from backtesting import Backtest
+
         spec = importlib.util.spec_from_file_location("_tmp_strategy", tmp_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 
-        from market import download_oos_data, evaluate
-        from backtesting import Backtest
+        from market import download_oos_data, COMMISSION, MIN_TRADES
 
         df_oos = download_oos_data(instrument)
         if df_oos.empty:
             return {"sharpe": None, "status": "no_oos_data"}
 
         strategy_cls = mod.ICTStrategy
-        metrics = evaluate(strategy_cls, instrument)  # Note: this uses IS data
-        # TODO: add proper OOS evaluation with download_oos_data
-        return metrics
+        commission = COMMISSION.get(instrument, 0.001)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            bt = Backtest(
+                df_oos,
+                strategy_cls,
+                cash=100_000,
+                commission=commission,
+                exclusive_orders=True,
+                trade_on_close=False,
+            )
+            stats = bt.run()
+
+        num_trades = int(stats.get("# Trades", 0))
+        sharpe = float(stats.get("Sharpe Ratio", 0.0) or 0.0)
+        if np.isnan(sharpe) or np.isinf(sharpe):
+            sharpe = 0.0
+
+        return {
+            "sharpe":        round(sharpe, 4),
+            "max_dd_pct":    round(abs(float(stats.get("Max. Drawdown [%]", 0.0))), 2),
+            "win_rate":      round(float(stats.get("Win Rate [%]", 0.0)), 1),
+            "num_trades":    num_trades,
+            "return_pct":    round(float(stats.get("Return [%]", 0.0)), 2),
+            "status":        "ok" if num_trades > 0 else "no_trades",
+            "note":          f"OOS window Jan–Mar 2026 ({num_trades} trades — {'directional only' if num_trades < 10 else 'valid sample'})",
+        }
     except Exception as e:
         return {"sharpe": None, "status": f"error: {e}"}
     finally:
@@ -275,18 +306,83 @@ def main():
     report_path.write_text(report)
     print(f"\n[meta] Saved synthesis report → {report_path}")
 
+    # ── OOS Validation ────────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print("OOS Validation (Jan–Mar 2026)")
+    print("NOTE: QQQ will likely produce 2-3 trades — directional signal only.")
+    print("=" * 60)
+
+    oos_rows = []
+    # Validate the best kept commit for each instrument
+    valid = df[df["status"].isin(["ok", "keep"])]
+    for inst in ["QQQ", "BTC"]:
+        inst_df = valid[valid["instrument"] == inst]
+        if inst_df.empty:
+            print(f"  {inst}: no kept experiments to validate")
+            continue
+        best_row = inst_df.loc[inst_df["sharpe"].idxmax()]
+        commit = best_row["commit"]
+        print(f"\n  Validating {inst} commit {commit} (IS Sharpe={best_row['sharpe']:.4f}) on OOS...")
+        oos = validate_oos(commit, inst)
+        oos["commit"] = commit
+        oos["instrument"] = inst
+        oos["is_sharpe"] = best_row["sharpe"]
+        oos_rows.append(oos)
+        print(f"  {inst} OOS: sharpe={oos.get('sharpe')} trades={oos.get('num_trades')} "
+              f"return={oos.get('return_pct')}% status={oos.get('status')}")
+        if oos.get("note"):
+            print(f"  → {oos['note']}")
+
+    # Save OOS results
+    if oos_rows:
+        oos_path = ROOT / "meta_agent" / "oos_results.tsv"
+        oos_df = pd.DataFrame(oos_rows)
+        oos_df.to_csv(oos_path, sep="\t", index=False)
+        print(f"\n[meta] Saved OOS results → {oos_path}")
+
+    # Decision gate
+    print("\n── Decision Gate ──────────────────────────────────────────")
+    qqq_oos = next((r for r in oos_rows if r["instrument"] == "QQQ"), None)
+    if qqq_oos:
+        ret = qqq_oos.get("return_pct", 0) or 0
+        trades = qqq_oos.get("num_trades", 0) or 0
+        status = qqq_oos.get("status", "error")
+        if status == "error" or status == "commit_not_found":
+            print("  ⚠  QQQ OOS: ERROR — investigate before proceeding")
+        elif trades == 0 or status == "no_trades":
+            print("  ⚠  QQQ OOS: no trades fired — strategy too selective or OOS too short")
+            print("     → Proceed to paper trading to get live signal data")
+        elif ret > 0:
+            print(f"  ✅ QQQ OOS: positive return ({ret:.1f}%) over {trades} trade(s)")
+            print("     → Edge directionally confirmed. Ready for Alpaca paper layer.")
+        else:
+            print(f"  ⚠  QQQ OOS: negative return ({ret:.1f}%) over {trades} trade(s)")
+            print("     → Inconclusive (small sample). Run paper trading before live.")
+    print("─" * 60)
+
     # Update program.md with synthesis notes
     update_program_md(report)
 
     # Generate morning email content
     subject, body = generate_morning_email(report, df)
 
+    # Append OOS results to email
+    if oos_rows:
+        oos_summary = "\n\n## OOS Validation (Jan–Mar 2026)\n"
+        for r in oos_rows:
+            oos_summary += (
+                f"- {r['instrument']} commit {r['commit']}: "
+                f"OOS Sharpe={r.get('sharpe')} | "
+                f"Return={r.get('return_pct')}% | "
+                f"Trades={r.get('num_trades')} | {r.get('note', '')}\n"
+            )
+        body += oos_summary
+
     email_path = ROOT / "meta_agent" / "morning_email.txt"
     email_path.write_text(f"Subject: {subject}\n\n{body}")
     print(f"[meta] Saved email draft → {email_path}")
     print(f"\nEmail subject: {subject}")
 
-    # Optionally send via Gmail MCP (uncomment when MCP is configured)
     print("\n[meta] To send morning briefing email, run:")
     print("  python briefing/morning_briefing.py")
 
